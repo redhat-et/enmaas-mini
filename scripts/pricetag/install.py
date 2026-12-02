@@ -17,9 +17,8 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-# MaaS is always the published enmaas-api image (built from the private
-# redhat-et/enmaas-api source); its revision is only verified against the
-# image label here, never built from source.
+# Keep the released Python image until the explicit Go candidate is qualified.
+# Both image contracts verify the selected source revision against the OCI label.
 MAAS_COMMIT = 'aea9c56749117e78dc1a715f7d548b2d569b24d5'
 # Published image provenance remains separate from the source-build candidate.
 METERING_COMMIT = 'ce9c6c51b8dff178637003945b517255c54fc853'
@@ -216,7 +215,9 @@ def parse_args(argv=None):
                    help='metering source build or digest-pinned published images; MaaS is always published')
     p.add_argument('--praxis-image', help='Praxis image with @sha256 digest; requires --praxis-revision')
     p.add_argument('--praxis-revision', help='expected full Git SHA in the selected Praxis image label')
-    p.add_argument('--maas-image', help='published enmaas-api MaaS image, including @sha256 digest')
+    p.add_argument('--maas-image', help='published MaaS image, including @sha256 digest')
+    p.add_argument('--maas-runtime', choices=('enmaas-api', 'maas-api'), default='enmaas-api',
+                   help='MaaS startup contract; maas-api is an explicit Go-image qualification opt-in')
     p.add_argument('--metering-image', help='published PriceTag image, including @sha256 digest')
     p.add_argument('--maas-revision',
                    help='full enmaas-api source SHA expected in the published MaaS image label')
@@ -314,8 +315,10 @@ def parse_args(argv=None):
                 'source': 'Build from the latest metering branch (compile on RHEL)'}, 'published')
         else:
             args.image_mode = 'published'
+    if args.maas_runtime == 'maas-api' and not (args.maas_image and args.maas_revision):
+        p.error('--maas-runtime maas-api requires explicit --maas-image and --maas-revision')
     for component in ('maas', 'metering'):
-        # MaaS is always the published enmaas-api image; source mode only
+        # MaaS is always the published maas-api image; source mode only
         # selects the metering build.
         image = getattr(args, component + '_image')
         if args.image_mode == 'source' and component == 'metering':
@@ -380,7 +383,7 @@ def collect_providers(args, helper):
 
 def acquire_images(args, arch):
     stage(3, 'Acquire application images')
-    # MaaS is always the published enmaas-api image; source mode only builds
+    # MaaS is always a published image; source mode only builds
     # the metering component from its reviewed source line.
     print('  MaaS image: ' + args.maas_image, flush=True)
     run(['podman', 'pull', args.maas_image], label='Pulling MaaS')
@@ -415,7 +418,7 @@ def acquire_images(args, arch):
         actual_arch = run(['podman', 'image', 'inspect', image, '--format', '{{.Architecture}}'], True)
         if actual_arch != arch:
             raise ValueError('Image architecture does not match this host: ' + image)
-        if image == args.maas_image:
+        if image == args.maas_image and args.maas_runtime == 'enmaas-api':
             # start runs `python -m app.migrate` from this image's working
             # directory before the service starts. Assert that documented
             # contract here — the working directory, the absence of an
@@ -515,7 +518,7 @@ def install(args):
     prepared.clear()
     command = [sys.executable, ROOT / 'scripts/pricetag/prepare.py', '--hostname', args.hostname,
                '--praxis-image', ids[0], '--maas-image', ids[1], '--metering-image', ids[2],
-               '--monthly-usd', str(args.monthly_usd)]
+               '--monthly-usd', str(args.monthly_usd), '--maas-runtime', args.maas_runtime]
     if args.maas_database_url_file is not None:
         command += ['--maas-database-url-file', args.maas_database_url_file,
                     '--metering-database-url-file', args.metering_database_url_file]

@@ -111,3 +111,15 @@ ledger and backups; define and test a retention policy before long-lived use.
 
 These are release gates. Do not treat a successful container start as proof
 that the complete single-server service is ready for users.
+
+## Go MaaS candidate qualification
+
+Released MaaS defaults remain the legacy Python image. The Go image is an
+[explicit opt-in qualification candidate](../quickstarts/remote-gateway-pricetag/images.md#opt-in-go-maas-qualification-candidate),
+not a release replacement. Canonical Go commit `4ac13efb74c2b7a40796335287f7448ed1286ba2`
+is missing the EnMaaS-mode registration for `POST /v1/api-keys/bulk-revoke`,
+causing metering revoke-all/cleanup HTTP 502 responses. A separate source repair
+is pending. Earlier Python qualification and initial Go demotion/public-boundary
+checks do not establish a full Go pass. The demo workflow exercises this candidate
+with existing source metering `e4ba826`; the release image workflow retains the
+Python MaaS pin. Exact RHEL evidence will be recorded separately.

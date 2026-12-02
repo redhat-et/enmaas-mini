@@ -1,0 +1,8 @@
+{
+  "helm_repository": "https://github.com/redhat-et/enmaas-helm",
+  "helm_revision": "24759932ddb4ef99e0b5cbb58e87ec59333c69d4",
+  "image": "quay.io/modden/enmaas-maas-api@sha256:fc4cec4e0f7737242f3a9f158dfe1c8d7576190b52eaa50d004e7877e0f19c83",
+  "revision": "4ac13efb74c2b7a40796335287f7448ed1286ba2",
+  "runtime": "maas-api",
+  "qualified": false
+}

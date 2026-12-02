@@ -1,5 +1,6 @@
 """Release references and migration instructions must agree across entry points."""
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +15,21 @@ spec.loader.exec_module(installer)
 
 
 class ReleaseMigrationTest(unittest.TestCase):
+    def test_go_maas_candidate_requires_explicit_image_revision_and_runtime(self):
+        candidate = json.loads((ROOT / 'configs/pricetag/helm-maas-candidate.json').read_text())
+        self.assertIs(candidate['qualified'], False)
+        self.assertEqual(candidate['runtime'], 'maas-api')
+        self.assertNotEqual(candidate['image'], installer.PUBLISHED_MAAS_IMAGE)
+        args = installer.parse_args(['--mode', 'mock', '--hostname', 'gateway.example', '--plan',
+            '--maas-image', candidate['image'], '--maas-revision', candidate['revision'],
+            '--maas-runtime', candidate['runtime']])
+        self.assertEqual((args.maas_image, args.maas_revision, args.maas_runtime),
+                         (candidate['image'], candidate['revision'], candidate['runtime']))
+        workflow = (ROOT / '.github/workflows/pricetag-demo.yml').read_text()
+        self.assertIn(candidate['image'], workflow)
+        self.assertIn(candidate['revision'], workflow)
+        self.assertIn('--maas-runtime maas-api', workflow)
+
     def test_metadata_import_is_independent_of_gateway_test_fixture(self):
         result = subprocess.run([sys.executable, '-c', '''
 import runpy, sys, types

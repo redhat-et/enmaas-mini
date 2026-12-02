@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   demo:
-    name: Mock gateway API and browser demo
+    name: Go MaaS candidate mock gateway qualification
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -139,15 +139,20 @@ jobs:
           done
           sudo python3 tests/pricetag/metering-unit.py --source "$RUNNER_TEMP/metering"
           sudo python3 scripts/pricetag/build-metering --source "$RUNNER_TEMP/metering" --revision "$metering" --tag localhost/metering:demo-ci
-          # MaaS is always the published enmaas-api image and Praxis is the
-          # public redhat-et mirror. Both digests are pinned here, visibly
-          # and immutably in this workflow, and compared textually against
-          # the installer constants: CI fails rather than silently following
-          # an install.py change that points at a different digest, and no
-          # repository Python is imported to perform the comparison.
-          maas=quay.io/redhat-et/enmaas-api@sha256:fb8e02ab32223ca91507b112e8aa21b5281445100c7ce2023d06065c70a3ac82
+          # Qualification-only Go candidate; released installer and image
+          # publisher defaults remain the legacy Python MaaS runtime.
+          maas=quay.io/modden/enmaas-maas-api@sha256:fc4cec4e0f7737242f3a9f158dfe1c8d7576190b52eaa50d004e7877e0f19c83
+          maas_revision=4ac13efb74c2b7a40796335287f7448ed1286ba2
           praxis=quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc
-          grep -qF "PUBLISHED_MAAS_IMAGE = '$maas'" scripts/pricetag/install.py
+          # Check the candidate record, independently of released defaults.
+          python3 - "$maas" "$maas_revision" <<'PYTHON'
+          import json, pathlib, sys
+          candidate = json.loads(pathlib.Path('configs/pricetag/helm-maas-candidate.json').read_text())
+          assert candidate['image'] == sys.argv[1], 'candidate image drift'
+          assert candidate['revision'] == sys.argv[2], 'candidate revision drift'
+          assert candidate['runtime'] == 'maas-api', 'candidate runtime drift'
+          assert candidate['qualified'] is False, 'review qualification status before promotion'
+          PYTHON
           grep -qF "PRAXIS_IMAGE = '$praxis'" scripts/pricetag/install.py
           sudo podman pull "$maas"
           sudo podman pull "$praxis"
@@ -156,21 +161,33 @@ jobs:
           # here with a clear error instead of inside the deployment below
           # (mirroring the images workflow's MaaS architecture check).
           test "$(sudo podman image inspect "$maas" --format '{{.Architecture}}')" = amd64
+          test "$(sudo podman image inspect "$maas" --format '{{index .Labels "org.opencontainers.image.revision"}}')" = "$maas_revision"
+          test "$(sudo podman image inspect "$maas" --format '{{index .Labels "org.opencontainers.image.source"}}')" = https://github.com/redhat-et/maas-api
           test "$(sudo podman image inspect "$praxis" --format '{{.Architecture}}')" = amd64
       - name: Deploy and test the demo with mock inference
         run: |
-          # The same digest pins as the previous step, restated visibly here:
-          # step-local shell variables cannot be rewritten by earlier steps,
-          # and the textual comparisons fail at the point of use if the
-          # installer constants drift from the workflow pins.
-          maas=quay.io/redhat-et/enmaas-api@sha256:fb8e02ab32223ca91507b112e8aa21b5281445100c7ce2023d06065c70a3ac82
+          set -euo pipefail
+          # Restate immutable candidate pins and validate the JSON at use.
+          # This candidate is expected to expose the missing bulk-revoke
+          # registration until a separately reviewed source repair is pinned.
+          maas=quay.io/modden/enmaas-maas-api@sha256:fc4cec4e0f7737242f3a9f158dfe1c8d7576190b52eaa50d004e7877e0f19c83
+          maas_revision=4ac13efb74c2b7a40796335287f7448ed1286ba2
           praxis=quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc
-          grep -qF "PUBLISHED_MAAS_IMAGE = '$maas'" scripts/pricetag/install.py
+          # Check the candidate record, independently of released defaults.
+          python3 - "$maas" "$maas_revision" <<'PYTHON'
+          import json, pathlib, sys
+          candidate = json.loads(pathlib.Path('configs/pricetag/helm-maas-candidate.json').read_text())
+          assert candidate['image'] == sys.argv[1], 'candidate image drift'
+          assert candidate['revision'] == sys.argv[2], 'candidate revision drift'
+          assert candidate['runtime'] == 'maas-api', 'candidate runtime drift'
+          assert candidate['qualified'] is False, 'review qualification status before promotion'
+          PYTHON
           grep -qF "PRAXIS_IMAGE = '$praxis'" scripts/pricetag/install.py
           sudo env PRAXIS_IMAGE="$praxis" \
             python3 tests/pricetag/routing-image.py
           sudo env PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright-browsers" \
             python3 tests/pricetag/container-demo.py \
+            --maas-runtime maas-api \
             --maas-image "$maas" \
             --metering-image localhost/metering:demo-ci \
             --praxis-image "$praxis" \

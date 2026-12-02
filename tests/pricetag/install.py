@@ -28,6 +28,52 @@ benchmark = module('benchmark')
 
 
 class InstallTest(unittest.TestCase):
+    def test_go_maas_runtime_requires_explicit_candidate_image_and_revision(self):
+        self.assertEqual(self.image_args().maas_runtime, 'enmaas-api')
+        image = 'quay.io/example/maas@sha256:' + 'a' * 64
+        for extra in ([], ['--maas-image', image], ['--maas-revision', 'b' * 40]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit):
+                self.image_args('--maas-runtime', 'maas-api', *extra)
+        selected = self.image_args('--maas-runtime', 'maas-api', '--maas-image', image,
+                                   '--maas-revision', 'b' * 40)
+        self.assertEqual(selected.maas_runtime, 'maas-api')
+
+    def test_embedded_maas_migration_start_is_bounded_and_never_restarted_mid_migration(self):
+        source = (ROOT / 'scripts/pricetag/start').read_text()
+        block = source[source.index('# maas-api performs embedded schema migrations'):
+                       source.index('# End embedded MaaS startup')]
+        for mode in ('ready', 'stopped', 'migrating', 'invalid'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                log = root / 'commands'
+                script = root / 'start.sh'
+                script.write_text('''set -euo pipefail
+log="$1"; mode="$2"; SCRIPT_DIR=/fixture
+as_service() {
+  printf '%s\\n' "$*" >> "$log"
+  if [[ "$*" == *is-active* ]]; then [[ "$mode" != stopped ]]; else return 0; fi
+}
+curl() { [[ "$*" == *'--max-time 2'* ]] && [[ "$mode" != migrating ]]; }
+sleep() { :; }
+python3() { echo schema >> "$log"; [[ "$mode" != invalid ]]; }
+note() { :; }
+die() { printf 'FAIL %s\\n' "$*" >> "$log"; exit 1; }
+''' + block)
+                result = subprocess.run(['bash', str(script), str(log), mode], capture_output=True, text=True)
+                calls = log.read_text()
+                if mode == 'migrating':
+                    self.assertEqual(result.returncode, 1)
+                    self.assertNotIn('restart', calls)
+                    self.assertNotIn('schema\n', calls)
+                    self.assertIn('leave startup/migrations running', calls)
+                elif mode == 'invalid':
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn('MaaS schema verification failed', calls)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(calls.count('restart pricetag-maas.service'), 1)
+                    self.assertIn('schema\n', calls)
+
     def test_explicit_headless_does_not_prompt_on_a_tty(self):
         for mode, provider_flags in (
             ('mock', []),
@@ -332,6 +378,23 @@ class InstallTest(unittest.TestCase):
             with self.subTest(layout=layout), patch.object(installer, 'run', side_effect=execute):
                 with self.assertRaisesRegex(ValueError, 'migration layout'):
                     installer.acquire_images(args, 'amd64')
+
+    def test_go_maas_acquisition_uses_metadata_without_python_execution(self):
+        args = self.image_args('--image-mode', 'published', '--maas-runtime', 'maas-api',
+                               '--maas-image', 'quay.io/example/maas@sha256:' + 'a' * 64,
+                               '--maas-revision', 'b' * 40)
+        revisions = {installer.PRAXIS_IMAGE: installer.PRAXIS_REVISION,
+                     args.maas_image: args.maas_revision,
+                     args.metering_image: args.metering_revision}
+        def execute(command, capture=False, **kwargs):
+            if capture:
+                if command[-1] == '{{.Architecture}}':
+                    return 'amd64'
+                return revisions[command[3]]
+        with patch.object(installer, 'run', side_effect=execute) as runner:
+            self.assertEqual(installer.acquire_images(args, 'amd64'), (args.maas_image, args.metering_image))
+        commands = [call.args[0] for call in runner.call_args_list]
+        self.assertFalse(any(command[:2] == ['podman', 'run'] for command in commands))
 
     def test_praxis_override_requires_digest_and_matching_revision_option(self):
         image = 'quay.io/example/praxis@sha256:' + 'c' * 64

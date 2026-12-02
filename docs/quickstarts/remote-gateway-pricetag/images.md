@@ -108,3 +108,51 @@ stops installation. Labels are provenance metadata, not signatures; use trusted
 digests. These commands install fresh hosts, not upgrades or database migrations.
 
 </details>
+
+## Opt-in Go MaaS qualification candidate
+
+Released defaults remain unchanged: `--maas-runtime enmaas-api` selects the
+legacy Python image and its existing pre-start migration safety path.
+`--image-mode source` still builds only metering.
+
+The explicit `--maas-runtime maas-api` selects the Go startup path and requires
+both `--maas-image` and `--maas-revision`. The candidate is recorded in
+`configs/pricetag/helm-maas-candidate.json` with `qualified: false`, aligned
+with enmaas-helm commit `24759932ddb4ef99e0b5cbb58e87ec59333c69d4`:
+
+```console
+cd ~/secure-single-server
+read -r -p 'Gateway IP or DNS: ' GATEWAY_HOST
+sudo scripts/pricetag/install --mode mock --demo-fixture --yes --hostname "$GATEWAY_HOST" \
+  --image-mode source --metering-revision 28cbf2cdf36d95010e9dadbd00c4bd03f50dcfe2 \
+  --maas-runtime maas-api \
+  --maas-image quay.io/modden/enmaas-maas-api@sha256:fc4cec4e0f7737242f3a9f158dfe1c8d7576190b52eaa50d004e7877e0f19c83 \
+  --maas-revision 4ac13efb74c2b7a40796335287f7448ed1286ba2
+```
+
+The metering source option reuses the already tested PriceTag baseline from
+[PriceTag PR #172](https://github.com/redhat-et/pricetag-metering/pull/172).
+Keep that baseline fixed while testing MaaS. Use only for isolated qualification
+on a fresh host. The canonical Go candidate
+is **not qualified**: commit `4ac13efb74c2b7a40796335287f7448ed1286ba2` does not
+register `POST /v1/api-keys/bulk-revoke` in `registerEnMaaSHandlers`. Metering
+revoke-all and cleanup therefore fail with HTTP 502. A separate `redhat-et/maas-api`
+source repair is [MaaS PR #3](https://github.com/redhat-et/maas-api/pull/3).
+Do not promote this digest based on startup or partial checks. See the
+[MaaS qualification evidence](../../testing/helm-maas-alignment.md).
+
+The Go profile uses `MAAS_DEPLOYMENT_PROFILE=enmaas`,
+`MAAS_SUBSCRIPTION_MODE=standalone`, `TENANT_NAME=models-as-a-service`,
+`MAAS_ADMIN_USERS=admin`, `SECURE=false`, `ADDRESS=:8080`,
+`METRICS_SECURE=false`, `DATABASE_URL` and `API_KEY_MAX_EXPIRATION_DAYS=90`.
+Go applies embedded schema and concurrent index migrations before `/health`
+opens; startup retains readiness and schema/index validity checks via
+`scripts/pricetag/maas_schema.py`, using local `psql` or the external
+credential-isolated helper. This path does not run `python -m app.migrate`
+or assume `/srv/enmaas-api` exists. The generated `maas-runtime` configuration
+selects the appropriate startup path; the default Python safety path is retained.
+
+The private Podman network and loopback remain the trust boundary. Go MaaS
+checks the configured trusted admin username, not group membership; PriceTag
+separately controls roles. This candidate does not qualify general in-place
+upgrades, and does not change metering, Praxis or PostgreSQL release pins.

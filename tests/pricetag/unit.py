@@ -42,6 +42,48 @@ external_database_loader.exec_module(external_database)
 
 
 class PreparationTest(unittest.TestCase):
+    def test_maas_environment_selects_cluster_free_enmaas_profile(self):
+        url = 'postgres://maas:fixture@pricetag-db:5432/maas?sslmode=disable'
+        values = prepare.maas_environment(url, 'maas-api')
+        self.assertEqual(values['DATABASE_URL'], url)
+        self.assertEqual(values['MAAS_DEPLOYMENT_PROFILE'], 'enmaas')
+        self.assertEqual(values['MAAS_SUBSCRIPTION_MODE'], 'standalone')
+        self.assertEqual(values['TENANT_NAME'], 'models-as-a-service')
+        self.assertEqual(values['MAAS_ADMIN_USERS'], 'admin')
+        self.assertEqual(values['SECURE'], 'false')
+        self.assertEqual(values['METRICS_SECURE'], 'false')
+        self.assertEqual(values['ADDRESS'], ':8080')
+        self.assertNotIn('METRICS_ENABLED', values)
+        legacy = prepare.maas_environment(url)
+        self.assertEqual(legacy['TENANT'], 'models-as-a-service')
+        self.assertEqual(legacy['METRICS_ENABLED'], 'false')
+        self.assertNotIn('MAAS_DEPLOYMENT_PROFILE', legacy)
+
+    def test_maas_schema_gate_checks_the_application_database_and_rejects_invalid_index(self):
+        spec = importlib.util.spec_from_file_location('maas_schema', ROOT / 'scripts/pricetag/maas_schema.py')
+        schema = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(schema)
+        with tempfile.TemporaryDirectory() as temporary:
+            deploy = Path(temporary)
+            with patch.object(schema.client, 'service_prefix', return_value=['service']), \
+                    patch.object(schema.subprocess, 'run', return_value=SimpleNamespace(stdout='t\n')) as execute:
+                schema.verify(deploy)
+            command = execute.call_args.args[0]
+            self.assertEqual(command[:5], ['service', 'podman', 'exec', 'pricetag-db', 'psql'])
+            self.assertIn('maas', command)
+            self.assertIn('indisvalid', command[-1])
+            for value in ('f\n', ''):
+                with self.subTest(value=value), \
+                        patch.object(schema.client, 'service_prefix', return_value=['service']), \
+                        patch.object(schema.subprocess, 'run', return_value=SimpleNamespace(stdout=value)), \
+                        self.assertRaisesRegex(RuntimeError, 'missing or invalid'):
+                    schema.verify(deploy)
+            (deploy / 'external-maas-db.env').write_text('PGDATABASE=maas\n')
+            with patch.object(schema.client, 'psql', return_value='t') as external, \
+                    patch.object(schema.subprocess, 'run', side_effect=AssertionError('local database query')):
+                schema.verify(deploy)
+            self.assertEqual(external.call_args.args[0], deploy / 'external-maas-db.env')
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

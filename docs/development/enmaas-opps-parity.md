@@ -287,3 +287,15 @@ time from saved provider inputs. Structural differences worth converging on:
 The QoS subsystem (`praxis-qos-prod` ConfigMap, `QOS_*` env, weighted-token
 classification with premium/main/ratelimit tiers) is a larger feature without a
 current counterpart here; it depends on the metering image switch first.
+
+## Go MaaS candidate qualification
+
+Released MaaS defaults remain the legacy Python image. The Go image is an
+[explicit opt-in qualification candidate](../quickstarts/remote-gateway-pricetag/images.md#opt-in-go-maas-qualification-candidate),
+not a release replacement. Canonical Go commit `4ac13efb74c2b7a40796335287f7448ed1286ba2`
+is missing the EnMaaS-mode registration for `POST /v1/api-keys/bulk-revoke`,
+causing metering revoke-all/cleanup HTTP 502 responses. A separate source repair
+is pending. Earlier Python qualification and initial Go demotion/public-boundary
+checks do not establish a full Go pass. The demo workflow exercises this candidate
+with existing source metering `e4ba826`; the release image workflow retains the
+Python MaaS pin. Exact RHEL evidence will be recorded separately.

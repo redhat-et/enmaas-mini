@@ -23,6 +23,7 @@ DEPLOY = Path('/etc/praxis-pricetag')
 ADMIN = Path('/root/pricetag-admin')
 sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
 from prepare import POSTGRES, PYTHON
+from maas_schema import INDEX_QUERY
 
 
 def run(command, **options):
@@ -140,6 +141,7 @@ def database_state(database):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--maas-image', required=True)
+    parser.add_argument('--maas-runtime', choices=('enmaas-api', 'maas-api'), default='enmaas-api')
     parser.add_argument('--metering-image', required=True)
     parser.add_argument('--praxis-image', required=True)
     parser.add_argument('--node-modules', type=Path, required=True)
@@ -168,7 +170,8 @@ def main():
             sources.write_text('{}')
             run([sys.executable, ROOT / 'scripts/pricetag/prepare.py', '--hostname', 'localhost',
                  '--praxis-image', images[0], '--maas-image', images[1], '--metering-image', images[2],
-                 '--mock-provider', '--managed-mock', '--price-sources', sources])
+                 '--mock-provider', '--managed-mock', '--price-sources', sources,
+                 '--maas-runtime', args.maas_runtime])
         # Container UID 1001 needs the generated test mounts; parents stay private.
         for path in (DEPLOY / 'gateway').iterdir():
             path.chmod(0o644)
@@ -204,49 +207,52 @@ def main():
                    '-e', 'PGDATA=/var/lib/postgresql/data/pgdata')
         bootstrap_database(db)
         stage = 'maas'
-        # enmaas-api creates no tables at runtime: run its idempotent
-        # migration before the API, exactly as scripts/pricetag/start does.
-        # The hardened read-only rootfs is sufficient: app.migrate only
-        # executes DDL over the database connection; PYTHONDONTWRITEBYTECODE=1
-        # makes that no-writes contract explicit instead of relying on
-        # CPython silently skipping __pycache__ writes it cannot make on
-        # the read-only rootfs. DATABASE_URL's `pricetag-db`
-        # host resolves through the network alias start() gives the database
-        # container; the one-shot needs no alias of its own because name
-        # resolution is network-wide. The image starts the API via CMD (no
-        # ENTRYPOINT), so the migration is a plain command override from the
-        # pinned /srv/enmaas-api workdir, and the deployment's generated
-        # maas.env is the image's complete runtime contract — the
-        # MAAS_RUNTIME_MODE-style flags previously passed here belonged to
-        # the retired Ladas image. The plain-HTTP /health readiness below
-        # asserts the standalone binding. The one-shot takes a fixed address
-        # reserved from the TOP of the subnet: netavark's host-local IPAM
-        # hands dynamically attached containers — here only the database —
-        # addresses sequentially from the bottom of the range, and podman
-        # network inspect reports per-container addresses only on podman 5
-        # (the CI runner's 4.9 output has no containers map), so selecting
-        # from live state would silently degrade to the bottom of the range
-        # there and collide with the database's dynamic lease. The top host
-        # is beyond any allocation for this demo's handful of containers on
-        # every engine version and disjoint from the gateway's later static
-        # claim (and from the network and broadcast addresses the scan
-        # never touches), so the explicit --ip cannot collide, and the run
-        # itself is the atomic claim: netavark rejects an address taken in
-        # between with a loud IPAM error rather than double-allocating it.
-        network = ipaddress.ip_network(subnet['subnet'])
-        reserved = {ipaddress.ip_address(subnet['gateway']), ipaddress.ip_address(praxis_ip)}
-        migrate_ip = next(
-            str(ipaddress.ip_address(address))
-            for address in range(int(network.broadcast_address) - 1, int(network.network_address), -1)
-            if ipaddress.ip_address(address) not in reserved)
-        podman('run', '--rm', '--network', private, '--read-only', '--user', '1001:1001',
-               '--cap-drop', 'all', '--security-opt', 'no-new-privileges',
-               '--ip', migrate_ip, '--workdir', '/srv/enmaas-api',
-               '-e', 'PYTHONDONTWRITEBYTECODE=1',
-               '--env-file', DEPLOY / 'maas.env', images[1], 'python', '-m', 'app.migrate')
+        if args.maas_runtime == 'enmaas-api':
+            # enmaas-api creates no tables at runtime: run its idempotent
+            # migration before the API, exactly as scripts/pricetag/start does.
+            # The hardened read-only rootfs is sufficient: app.migrate only
+            # executes DDL over the database connection; PYTHONDONTWRITEBYTECODE=1
+            # makes that no-writes contract explicit instead of relying on
+            # CPython silently skipping __pycache__ writes it cannot make on
+            # the read-only rootfs. DATABASE_URL's `pricetag-db`
+            # host resolves through the network alias start() gives the database
+            # container; the one-shot needs no alias of its own because name
+            # resolution is network-wide. The image starts the API via CMD (no
+            # ENTRYPOINT), so the migration is a plain command override from the
+            # pinned /srv/enmaas-api workdir, and the deployment's generated
+            # maas.env is the image's complete runtime contract — the
+            # MAAS_RUNTIME_MODE-style flags previously passed here belonged to
+            # the retired Ladas image. The plain-HTTP /health readiness below
+            # asserts the standalone binding. The one-shot takes a fixed address
+            # reserved from the TOP of the subnet: netavark's host-local IPAM
+            # hands dynamically attached containers — here only the database —
+            # addresses sequentially from the bottom of the range, and podman
+            # network inspect reports per-container addresses only on podman 5
+            # (the CI runner's 4.9 output has no containers map), so selecting
+            # from live state would silently degrade to the bottom of the range
+            # there and collide with the database's dynamic lease. The top host
+            # is beyond any allocation for this demo's handful of containers on
+            # every engine version and disjoint from the gateway's later static
+            # claim (and from the network and broadcast addresses the scan
+            # never touches), so the explicit --ip cannot collide, and the run
+            # itself is the atomic claim: netavark rejects an address taken in
+            # between with a loud IPAM error rather than double-allocating it.
+            network = ipaddress.ip_network(subnet['subnet'])
+            reserved = {ipaddress.ip_address(subnet['gateway']), ipaddress.ip_address(praxis_ip)}
+            migrate_ip = next(
+                str(ipaddress.ip_address(address))
+                for address in range(int(network.broadcast_address) - 1, int(network.network_address), -1)
+                if ipaddress.ip_address(address) not in reserved)
+            podman('run', '--rm', '--network', private, '--read-only', '--user', '1001:1001',
+                   '--cap-drop', 'all', '--security-opt', 'no-new-privileges',
+                   '--ip', migrate_ip, '--workdir', '/srv/enmaas-api',
+                   '-e', 'PYTHONDONTWRITEBYTECODE=1',
+                   '--env-file', DEPLOY / 'maas.env', images[1], 'python', '-m', 'app.migrate')
         maas = start('maas', images[1], private, '--read-only', '--user', '1001:1001',
                     '-p', '127.0.0.1:18086:8080', '--env-file', DEPLOY / 'maas.env')
         ready('http://127.0.0.1:18086/health')
+        if podman('exec', db, 'psql', '-U', 'maas', '-d', 'maas', '-Atc', INDEX_QUERY) != 't':
+            raise RuntimeError('MaaS concurrent index is missing or invalid')
         # Only the metering container and loopback-published host mint keys.
         stage = 'metering'
         meter = start('metering', images[2], private, '--read-only', '--user', '1001:1001',

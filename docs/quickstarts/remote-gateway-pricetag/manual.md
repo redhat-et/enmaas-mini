@@ -21,7 +21,12 @@ cd ~/secure-single-server
 sudo scripts/common/install --prepare
 ```
 
-Pull the same digest-pinned images as the installer:
+Pull the same released digest-pinned images as the installer. These remain the
+legacy Python MaaS defaults; see the separate [opt-in Go qualification
+procedure](images.md#opt-in-go-maas-qualification-candidate) for the unqualified
+candidate.
+
+Pull the released images:
 
 ```console
 PRAXIS_REF=quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc

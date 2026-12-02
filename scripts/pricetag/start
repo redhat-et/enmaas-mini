@@ -128,6 +128,9 @@ else
     install -m 0600 /dev/null "${DEPLOY_DIR}/postgres-bootstrap.done"
   fi
 fi
+maas_runtime=enmaas-api
+if [[ -f "${DEPLOY_DIR}/maas-runtime" ]]; then maas_runtime="$(<"${DEPLOY_DIR}/maas-runtime")"; fi
+if [[ "${maas_runtime}" == enmaas-api ]]; then
 # enmaas-api creates no tables at runtime: run its idempotent, advisory-locked
 # migration as the service account before the API starts. The quadlet image
 # reference is an immutable local ID, and the env file carries DATABASE_URL
@@ -197,6 +200,30 @@ for attempt in range(60):
 else:
     raise SystemExit("MaaS API did not become ready")
 PY
+elif [[ "${maas_runtime}" == maas-api ]]; then
+# maas-api performs embedded schema migrations before its health listener opens.
+# Do not restart a live process whose migrations are still in progress: an
+# interrupted concurrent index build can leave an invalid index behind.
+maas_ready() {
+  curl --noproxy '*' --max-time 2 --fail --silent --output /dev/null http://127.0.0.1:18086/health
+}
+if as_service systemctl --user is-active --quiet pricetag-maas.service && ! maas_ready; then
+  note 'Waiting for the active MaaS startup/migrations; the service is left running.'
+else
+  as_service systemctl --user restart pricetag-maas.service
+fi
+ready=0
+for ((attempt=0; attempt<60; attempt++)); do
+  if maas_ready; then ready=1; break; fi
+  sleep 1
+done
+[[ "${ready}" == 1 ]] || die 'MaaS API is not ready; leave startup/migrations running, inspect the journal and rerun start'
+# CREATE INDEX CONCURRENTLY IF NOT EXISTS does not repair an invalid index.
+python3 "${SCRIPT_DIR}/maas_schema.py" || die 'MaaS schema verification failed'
+# End embedded MaaS startup
+else
+  die 'unsupported MaaS runtime; review the prepared configuration'
+fi
 admin_dir="$(<"${DEPLOY_DIR}/admin-directory")"
 install -d -m 0700 "${admin_dir}"
 if [[ ! -f "${admin_dir}/admin.key" ]]; then
