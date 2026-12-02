@@ -1,5 +1,6 @@
 """Release references and migration instructions must agree across entry points."""
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +15,18 @@ spec.loader.exec_module(installer)
 
 
 class ReleaseMigrationTest(unittest.TestCase):
+    def test_helm_metering_candidate_is_explicit_and_cannot_replace_release_defaults(self):
+        candidate = json.loads((ROOT / 'configs/pricetag/helm-metering-candidate.json').read_text())
+        self.assertIs(candidate['qualified'], False)
+        self.assertNotEqual(candidate['image'], installer.PUBLISHED_METERING_IMAGE)
+        self.assertEqual(candidate['image'].split('@')[0], 'quay.io/redhat-et/pricetag-metering')
+        self.assertRegex(candidate['image'], r'@sha256:[0-9a-f]{64}$')
+        self.assertRegex(candidate['revision'], r'^[0-9a-f]{40}$')
+        self.assertRegex(candidate['helm_revision'], r'^[0-9a-f]{40}$')
+        demo = yaml.safe_load((ROOT / '.github/workflows/pricetag-demo.yml').read_text())
+        self.assertIn('metering=' + candidate['revision'],
+                      '\n'.join(step.get('run', '') for step in demo['jobs']['demo']['steps']))
+
     def test_metadata_import_is_independent_of_gateway_test_fixture(self):
         result = subprocess.run([sys.executable, '-c', '''
 import runpy, sys, types
@@ -39,17 +52,14 @@ assert 'prepare' not in sys.modules
             with self.assertRaisesRegex(ValueError, 'amd64'):
                 images.verify_metadata({**metadata, 'Architecture': 'arm64'}, 'expected')
 
-    def test_external_metering_release_is_separate_from_candidate_publisher(self):
+    def test_publisher_and_installer_use_the_same_repositories_and_pinned_sources(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/pricetag-images.yml').read_text())
         job = workflow['jobs']['build-test-publish']
-        # Canonical metering releases are owned by pricetag-metering. Mini's
-        # optional source-build publisher must retain its separate destination
-        # so a candidate build cannot overwrite the production image namespace.
+        # This repository builds and publishes only the metering image; MaaS
+        # is published by the external enmaas-api pipeline, and the workflow
+        # pulls it straight from the installer's pin at run time.
         image = installer.PUBLISHED_METERING_IMAGE
-        self.assertEqual(image.split('@')[0], 'quay.io/redhat-et/pricetag-metering')
-        self.assertEqual(job['env']['METERING_IMAGE'],
-                         'quay.io/redhat-et/secure-single-server-pricetag-metering')
-        self.assertNotEqual(image.split('@')[0], job['env']['METERING_IMAGE'])
+        self.assertEqual(image.split('@')[0], job['env']['METERING_IMAGE'])
         # Publication must precede switching the installer to the new digest.
         # These pins can differ; published-images.py verifies the installer's
         # digest against its own source revision, not the next build target.

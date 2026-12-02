@@ -1,7 +1,8 @@
 # Management demo on RHEL
 
-**Mock demo:** use a dedicated benchmark VM. The UI tests target the upstream account/key UI,
-available in both the canonical published image and the source candidate. All inference is synthetic; no real provider credentials are needed.
+**Mock demo:** use a dedicated benchmark VM. This branch's UI tests target the
+latest-upstream source candidate; published defaults still contain the previous
+account/key UI. All inference is synthetic; no real provider credentials are needed.
 
 ## Install on a fresh benchmark host
 
@@ -14,7 +15,7 @@ No real provider credentials are accepted.
 read -r -p 'Gateway IP or DNS: ' GATEWAY_HOST
 sudo scripts/pricetag/install --hostname "$GATEWAY_HOST" \
   --mode mock --demo-fixture --yes --image-mode source \
-  --metering-revision 2157fba166947ebbb786a01060a222b8dab554e1
+  --metering-revision e4ba826d5b1469d7f1167428792e498ffb4d92c7
 ```
 
 Keep TCP 8443 restricted to the testing IPs. Existing deployments are refused.

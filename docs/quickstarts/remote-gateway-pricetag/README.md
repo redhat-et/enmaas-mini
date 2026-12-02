@@ -1,5 +1,10 @@
 # Remote gateway with PriceTag
 
+The canonical Helm metering image is under qualification and currently fails
+standalone browser checks. Released installer and manual defaults remain on
+the previous image. Use the [explicit candidate procedure](images.md#helm-image-qualification)
+only on a disposable mock host; see the [recorded blockers](../../testing/helm-image-alignment.md).
+
 Run Praxis, MaaS and PriceTag on one RHEL host, with either the default local
 PostgreSQL deployment or two pre-provisioned external databases. Connect local
 OpenCode with a user key and a monthly USD budget.
@@ -68,7 +73,9 @@ ssh -t "${SSH_OPTS[@]}" "$RHEL_HOST" \
 ```
 
 Choose providers, enter their keys at hidden prompts, then confirm with `install`.
-The published PriceTag image includes standalone management and uses
+For the upstream account/UI candidate described below, choose **Build latest demo
+branches**. **Use tested published images** still installs the previous release,
+whose personal-key page is **My keys** (`/management`). The candidate uses
 **My usage → API keys** (`/account?tab=keys`); see [image options](images.md).
 
 - **Providers:** OpenAI, an external OpenAI-compatible/Messages service, or both.

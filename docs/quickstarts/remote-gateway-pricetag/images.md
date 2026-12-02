@@ -1,13 +1,31 @@
 # Application images
 
-The proposed canonical pin is currently blocked by standalone account browser
-regressions. See the [qualification evidence](../../testing/helm-image-alignment.md)
-before using it as a release.
+The canonical Helm candidate has not passed standalone browser qualification.
+The released defaults below remain unchanged.
 
-The installer pins the canonical PriceTag image used by enmaas-helm at commit
-`24759932ddb4ef99e0b5cbb58e87ec59333c69d4`. Its source revision is
-`2157fba166947ebbb786a01060a222b8dab554e1`, including standalone PR #149.
-Use source mode to test a different metering revision before publication. Praxis,
+## Helm image qualification
+
+The immutable candidate and Helm inventory revision are recorded in
+`configs/pricetag/helm-metering-candidate.json`. It is explicitly unqualified;
+see [RHEL evidence and blockers](../../testing/helm-image-alignment.md).
+On a **fresh disposable mock RHEL host**, select it with existing image overrides:
+
+```console
+cd ~/secure-single-server
+read -r -p 'Gateway IP or DNS: ' GATEWAY_HOST
+METERING_IMAGE=$(python3 -c 'import json; print(json.load(open("configs/pricetag/helm-metering-candidate.json"))["image"])')
+METERING_REVISION=$(python3 -c 'import json; print(json.load(open("configs/pricetag/helm-metering-candidate.json"))["revision"])')
+sudo scripts/pricetag/install --mode mock --demo-fixture --yes \
+  --hostname "$GATEWAY_HOST" --image-mode published \
+  --metering-image "$METERING_IMAGE" --metering-revision "$METERING_REVISION"
+```
+
+Do not use that candidate for a normal installation. The demo qualification CI
+tests its source revision; the released source-build/publishing defaults remain
+separate until a repaired canonical digest passes the release gate.
+
+The installer defaults to the previous qualified, digest-pinned release.
+Use source mode for the latest metering candidate before publication. Praxis,
 MaaS and PostgreSQL remain pinned published images in either mode; only the
 PriceTag metering image has a source-build mode.
 
@@ -39,7 +57,7 @@ Publication repositories:
 ```text
 quay.io/redhat-et/praxis-ai
 quay.io/redhat-et/enmaas-api
-quay.io/redhat-et/pricetag-metering
+quay.io/redhat-et/secure-single-server-pricetag-metering
 ```
 
 The published images target `linux/amd64`. They are pinned in
@@ -68,16 +86,15 @@ options](providers.md). Never put provider keys in command-line arguments.
 <summary>Build from the latest metering branch</summary>
 
 Source mode defaults to the
-[PriceTag main branch](https://github.com/redhat-et/pricetag-metering/tree/main).
+[PriceTag standalone-management branch](https://github.com/redhat-et/pricetag-metering/tree/standalone-management).
 
-The published image and source candidate reuse upstream **My usage** and
-**API keys** at `/account`, with standalone administration and authorization
-changes. Older fork images used **My keys** at `/management`.
-The branch resolves to a full commit
+The candidate reuses upstream **My usage** and **API keys** at `/account`, with
+the standalone administration and authorization changes. The previous published
+image has **My keys** at `/management`. The branch resolves to a full commit
 before building, recorded in the image label and checked on import.
 
 For the exact reviewed candidate, use
-`--metering-revision 2157fba166947ebbb786a01060a222b8dab554e1`
+`--metering-revision e4ba826d5b1469d7f1167428792e498ffb4d92c7`
 with source mode. Branch mode may include later commits.
 
 ```console

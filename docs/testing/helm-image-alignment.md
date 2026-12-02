@@ -56,15 +56,19 @@ relationships, pricing, discounts, team isolation, fixtures and quota-matrix
 checks pass. The browser run exposes failures in management, key lifecycle,
 offboarding and session-boundary scenarios. `account.html` in the Helm image
 has lost all 28 standalone mode blocks present in source revision `e4ba826`.
-The missing controls include key search/status/page size, refresh, pagination
-and the standalone impersonation banner. Existing tests are retained; removing
+The missing controls include key search/status/page size, refresh, pagination,
+the standalone impersonation banner and the personal monthly USD budget KPI.
+The canonical image separately passes the same 720-request benchmark, including
+exact per-user ledger and resource checks. Existing tests are retained; removing
 their assertions would conceal the regression.
 
 Offline validation passes all 26 commands (444 unittest cases), including
 release-reference consistency. Canonical image publication remains owned by
 `redhat-et/pricetag-metering`; mini's optional source publisher retains its
-separate image namespace. Source-build and demo-CI revision pins follow the
-image being qualified.
+separate image namespace. Demo-CI follows the source revision being qualified.
+Released installer, manual, source-build and publishing defaults remain
+unchanged; the candidate is selected explicitly from
+`configs/pricetag/helm-metering-candidate.json`.
 
 ## Release gate and limits
 

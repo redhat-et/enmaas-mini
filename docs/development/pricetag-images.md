@@ -1,21 +1,15 @@
 # Standalone PriceTag metering image
 
-The installer uses `quay.io/redhat-et/pricetag-metering` at the digest in
-`scripts/pricetag/install.py`, matching enmaas-helm `2475993`. Its source revision
-is `2157fba166947ebbb786a01060a222b8dab554e1`; standalone management PR #149
-is merged there. `DEPLOYMENT_MODE=standalone` enables mini-specific behavior.
-
-The optional source-build [image workflow](../../.github/workflows/pricetag-images.yml) builds one
+The [image workflow](../../.github/workflows/pricetag-images.yml) builds one
 `linux/amd64` image for the single-server gateway:
 
 | Image repository | Source |
 | --- | --- |
-| `quay.io/redhat-et/secure-single-server-pricetag-metering` | [Canonical PriceTag source revision](https://github.com/redhat-et/pricetag-metering/commit/2157fba166947ebbb786a01060a222b8dab554e1) |
+| `quay.io/redhat-et/secure-single-server-pricetag-metering` | [PriceTag management demo revision](https://github.com/Ladas/pricetag-metering/commit/ce9c6c51b8dff178637003945b517255c54fc853) |
 
 PriceTag includes the management demo, scoped dashboards and the reviewed key, budget and pricing fixes.
-The optional provider/model adapter follow-up is excluded. The canonical
-published image includes the merged standalone management implementation; the
-source-build workflow is a separate candidate qualification path.
+The optional provider/model adapter follow-up is excluded. These changes are
+fork dependencies, not merged upstream features.
 
 MaaS is no longer built by this repository: the installer pins the published
 `quay.io/redhat-et/enmaas-api` image (built from the private

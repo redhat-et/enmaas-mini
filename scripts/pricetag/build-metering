@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-REVISION = '2157fba166947ebbb786a01060a222b8dab554e1'
+REVISION = 'e4ba826d5b1469d7f1167428792e498ffb4d92c7'
 SOURCE = 'https://github.com/redhat-et/pricetag-metering'
 
 
