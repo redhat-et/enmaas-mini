@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Standalone operator registry contracts against a deployed mock-only gateway."""
+import copy
+import http.client
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
+try:
+    import model_registry as registry
+except ImportError:
+    registry = None
+
+DEFINITION = dict(id='lab/llama', model='org/llama', endpoint='http://10.20.30.40:8000',
+                  context=32768, output=4096, credential='gpu',
+                  input_usd_per_million=0.2, output_usd_per_million=0.4)
+MODELS = [dict(id='mock/fixture', provider='mock', model='fixture', apis=['openai', 'anthropic'], context=32768, output=4096),
+          dict(id='mock/demo-cheap', provider='mock', model='fixture-cheap', apis=['openai', 'anthropic'], context=32768, output=2048)]
+
+
+class RootStat:
+    def __init__(self, info):
+        self.st_mode, self.st_uid = info.st_mode, 0
+
+
+class RegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.assertIsNotNone(registry, 'standalone registry module must be implemented')
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.config = dict(allowed_backends=['10.20.30.40/32'], credentials={'gpu': str(self.root / 'key')})
+        (self.root / 'key').write_text('test-upstream-key\n')
+        (self.root / 'key').chmod(0o600)
+        self.gateway = json.loads((ROOT / 'tests/pricetag/fixtures/registry-gateway.json').read_text())
+
+    def test_strict_definitions_and_private_literal_origins(self):
+        self.assertEqual(registry.validate_definition(DEFINITION, self.config), DEFINITION)
+        bad = [dict(endpoint=x) for x in ('http://example.test:8000', 'http://127.0.0.1',
+               'http://169.254.169.254', 'http://10.20.30.41:8000', 'https://10.20.30.40',
+               'http://10.20.30.40:8000/v1/else', 'http://u:p@10.20.30.40:8000',
+               'http://10.20.30.40:8000?x=y', 'http://0x0a141e28:8000', 'http://10.20.30.40:0', 'http://10.20.30.40:8000/', 'http://10.20.30.40:8000\n', '\x01http://10.20.30.40:8000', 'HTTP://10.20.30.40:8000', 'http://10.20.30.40:8000\\evil')]
+        bad += [dict(context=262145), dict(output=32768), dict(context=True), dict(id='../bad'),
+                dict(credential='secret-value'), dict(input_usd_per_million=float('nan')),
+                dict(output_usd_per_million=-1), dict(extra='field'), dict(model='bad\nmodel')]
+        for change in bad:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                registry.validate_definition(dict(DEFINITION, **change), self.config)
+        with self.assertRaises(ValueError):
+            registry.validate_config(dict(self.config, allowed_backends=['10.20.30.0/24']))
+
+    def test_keyfiles_reject_permissions_and_symlinks(self):
+        with patch.object(registry.os, 'fstat', side_effect=lambda fd: RootStat(os.stat(self.root / 'key'))):
+            self.assertEqual(registry.read_private(self.root / 'key'), 'test-upstream-key')
+        (self.root / 'key').chmod(0o644)
+        with patch.object(registry.os, 'fstat', side_effect=lambda fd: RootStat(os.stat(self.root / 'key'))), self.assertRaises(ValueError):
+            registry.read_private(self.root / 'key')
+        (self.root / 'link').symlink_to(self.root / 'key')
+        with self.assertRaises((ValueError, OSError)):
+            registry.read_private(self.root / 'link')
+
+    def test_probe_rejects_unconfirmed_model_limits(self):
+        for data in ({'data': []}, {'data': [{'id': 'org/llama'}]},
+                     {'data': [{'id': 'org/llama', 'max_model_len': 16384}]}):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                registry.confirm_model(DEFINITION, data)
+        registry.confirm_model(DEFINITION, {'data': [{'id': 'org/llama', 'max_model_len': 32768}]})
+
+    def test_patch_preserves_existing_filters_and_updates_all_consumers(self):
+        self.gateway['filter_chains'][0]['filters'].insert(1, {'filter': 'custom-audit', 'setting': 'keep'})
+        original = copy.deepcopy(self.gateway)
+        updated = registry.patch_gateway(self.gateway, None, DEFINITION, MODELS)
+        self.assertEqual(self.gateway, original)
+        old_chains = {c['name']: c for c in original['filter_chains']}
+        chains = {c['name']: c for c in updated['filter_chains']}
+        self.assertEqual(chains['anthropic'], old_chains['anthropic'])
+        self.assertEqual(chains['dashboard'], old_chains['dashboard'])
+        self.assertEqual(updated['admin'], original['admin'])
+        fs = chains['openai']['filters']
+        self.assertIn({'filter': 'custom-audit', 'setting': 'keep'}, fs)
+        route = next(f for f in fs if f['filter'] == 'intelligent_route')
+        self.assertTrue(route['body_authoritative'])
+        self.assertEqual(route['candidates'][:2], next(f for f in old_chains['openai']['filters'] if f['filter'] == 'intelligent_route')['candidates'])
+        cluster = route['candidates'][-1]['cluster']
+        self.assertIn('org/llama', next(f for f in fs if f['filter'] == 'model_access')['models'])
+        self.assertTrue(any(f.get('request_replace') == [{'pointer': '/model', 'value': 'org/llama'}] for f in fs))
+        lb = next(f for f in fs if f['filter'] == 'load_balancer')['clusters'][-1]
+        self.assertEqual(lb, {'name': cluster, 'endpoints': ['10.20.30.40:8000'], 'http': {'authority': '10.20.30.40:8000', 'application_provider': cluster}})
+        key = next(f for f in fs if f['filter'] == 'credential_injection')['clusters'][-1]
+        self.assertEqual(key['name'], cluster)
+        self.assertEqual(key['header_prefix'], 'Bearer ')
+        for name in ('edge', 'openai'):
+            catalogs = [json.loads(f['body']) for f in chains[name]['filters'] if f['filter'] == 'static_response' and f['status'] == 200]
+            self.assertIn('lab/llama', [m['id'] for m in catalogs[0]['data']])
+        restored = registry.patch_gateway(updated, DEFINITION, None, MODELS + [registry.model_entry(DEFINITION)])
+        self.assertEqual(restored, original)
+
+    def test_removal_preserves_custom_per_model_filters(self):
+        updated = registry.patch_gateway(self.gateway, None, DEFINITION, MODELS)
+        fs = updated['filter_chains'][0]['filters']
+        custom = {'filter': 'json_body', 'on_invalid': 'reject', 'request_add': [{'pointer': '/custom', 'value': True}],
+                  'conditions': [{'when': {'methods': ['POST'], 'headers': {'X-Gateway-Model': DEFINITION['id']}}}]}
+        fs.insert(0, custom)
+        removed = registry.patch_gateway(updated, DEFINITION, None, MODELS + [registry.model_entry(DEFINITION)])
+        self.assertIn(custom, removed['filter_chains'][0]['filters'])
+
+    def test_file_transaction_restores_after_activation_failure(self):
+        target = self.root / 'gateway.json'
+        target.write_text('original')
+        new = self.root / 'new.json'
+        activations = []
+        def activate():
+            activations.append(target.read_text())
+            if len(activations) == 1:
+                raise RuntimeError('unhealthy')
+        with patch.object(registry.os, 'fchown'), self.assertRaises(RuntimeError):
+            registry.commit_files({target: b'changed', new: b'new'}, activate)
+        self.assertEqual(target.read_text(), 'original')
+        self.assertFalse(new.exists())
+        self.assertEqual(activations, ['changed', 'original'])
+
+    def make_store(self):
+        for folder in ('registry', 'gateway', 'catalog', 'quadlets', 'units/995'):
+            (self.root / folder).mkdir(parents=True, exist_ok=True)
+        for name, value in [('gateway/gateway.json', self.gateway), ('models.json', MODELS),
+                            ('price-sources.json', {'mock/fixture': 'fixture'}),
+                            ('catalog/models.json', [{k: m[k] for k in ('id', 'model', 'provider')} for m in MODELS])]:
+            (self.root / name).write_text(json.dumps(value))
+        for folder in ('quadlets', 'units/995'):
+            (self.root / folder / 'pricetag-gateway.container').write_text('[Container]\nSecret=existing,type=env,target=CUSTOM_MOCK_API_KEY\n')
+        self.calls, self.price_rows, self.activation_count = [], [], 0
+        def service(*args, **kwargs):
+            self.calls.append((args, kwargs))
+            if args[:2] == ('podman', 'inspect'):
+                return SimpleNamespace(stdout='/usr/local/bin/praxis-ai\n')
+            return SimpleNamespace(stdout='')
+        def prices(method, resource, payload=None):
+            if method == 'GET': return copy.deepcopy(self.price_rows)
+            self.price_rows[:] = [p for p in self.price_rows if p['Model'] != payload['model']]
+            self.price_rows.append(dict(Model=payload['model'], Provider=payload['provider'], Managed=True,
+                                       InputCost=payload['input_cost_per_mtok'], OutputCost=payload['output_cost_per_mtok'],
+                                       CacheWriteCost=payload['cache_write_cost_per_mtok'], CacheReadCost=payload['cache_read_cost_per_mtok']))
+            return {}
+        def activate(): self.activation_count += 1
+        helpers = SimpleNamespace(service=service, relabel=lambda paths: None, activate_gateway=activate)
+        patches = [patch.object(registry, 'USER_UNITS', self.root / 'units'),
+                   patch.object(registry, 'GATEWAY_LOCK', self.root / 'gateway.lock'),
+                   patch.object(registry.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=995, pw_gid=os.getgid())),
+                   patch.object(registry.os, 'fchown')]
+        for item in patches:
+            item.start(); self.addCleanup(item.stop)
+        return registry.Registry(self.config, self.root, helpers, prices)
+
+    def test_full_lifecycle_retains_prices_and_permits_owned_readd(self):
+        store = self.make_store()
+        store.change(DEFINITION['id'], DEFINITION, 'test-upstream-key')
+        self.assertEqual(store.list(), [DEFINITION])
+        self.assertEqual(self.price_rows, [dict(Model='org/llama', Provider=registry.provider(DEFINITION), Managed=True,
+                                             InputCost=0.2, OutputCost=0.4, CacheWriteCost=0.2, CacheReadCost=0.2)])
+        candidate = [call for call in self.calls if call[0][:2] == ('podman', 'exec')][0]
+        self.assertIn('--env', candidate[0])
+        self.assertNotIn('test-upstream-key', ' '.join(candidate[0]))
+        for folder in ('quadlets', 'units/995'):
+            text = (self.root / folder / 'pricetag-gateway.container').read_text()
+            self.assertIn('target=CUSTOM_MOCK_API_KEY', text)
+            self.assertIn('target=REGISTRY_', text)
+        store.remove(DEFINITION['id'])
+        self.assertEqual(store.list(), [])
+        self.assertEqual(len(self.price_rows), 1)
+        self.assertEqual(json.loads((self.root / 'gateway/gateway.json').read_text()), self.gateway)
+        store.change(DEFINITION['id'], DEFINITION, 'test-upstream-key')
+        self.assertEqual(store.list(), [DEFINITION])
+        self.assertEqual(self.activation_count, 3)
+
+    def test_rejects_shared_upstream_and_unmanaged_historical_price(self):
+        store = self.make_store()
+        original = (self.root / 'gateway/gateway.json').read_bytes()
+        for model in ('fixture', 'historical'):
+            self.price_rows[:] = [dict(Model='historical', Provider='unmanaged', InputCost=1, OutputCost=2)]
+            with self.assertRaises(ValueError):
+                store.change(DEFINITION['id'], dict(DEFINITION, model=model), 'test-upstream-key')
+        self.assertEqual((self.root / 'gateway/gateway.json').read_bytes(), original)
+        self.assertEqual(self.activation_count, 0)
+
+    def test_failed_activation_restores_configuration_and_previous_price(self):
+        store = self.make_store()
+        store.change(DEFINITION['id'], DEFINITION, 'test-upstream-key')
+        original = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file() and 'transactions' not in p.parts}
+        calls = []
+        def fail_once():
+            calls.append(True)
+            if len(calls) == 1: raise RuntimeError('unhealthy')
+        store.helpers.activate_gateway = fail_once
+        with self.assertRaises(RuntimeError):
+            store.change(DEFINITION['id'], dict(DEFINITION, input_usd_per_million=1), 'test-upstream-key')
+        for path, value in original.items():
+            self.assertEqual(path.read_bytes(), value, str(path))
+        self.assertEqual(self.price_rows[0]['InputCost'], 0.2)
+        self.assertEqual(store.list(), [DEFINITION])
+        manifests = list((self.root / 'registry/transactions').glob('*/manifest.json'))
+        self.assertTrue(manifests)
+        statuses = [json.loads(p.read_text())['status'] for p in manifests]
+        self.assertIn('rolled_back', statuses)
+        for p in manifests:
+            self.assertEqual(p.stat().st_mode & 0o077, 0)
+
+    def test_preflight_failure_changes_no_active_files_or_prices(self):
+        store = self.make_store()
+        original = (self.root / 'gateway/gateway.json').read_bytes()
+        original_service = store.helpers.service
+        def fail(*args, **kwargs):
+            if args[:2] == ('podman', 'exec'): raise RuntimeError('invalid candidate')
+            return original_service(*args, **kwargs)
+        store.helpers.service = fail
+        with self.assertRaises(ValueError):
+            store.change(DEFINITION['id'], DEFINITION, 'test-upstream-key')
+        self.assertEqual((self.root / 'gateway/gateway.json').read_bytes(), original)
+        self.assertEqual(self.price_rows, [])
+        self.assertEqual(store.list(), [])
+
+    def test_rates_match_management_precision_and_bounds(self):
+        for rate in (1000000, 0.00001, 999999.99991, 10 ** 400):
+            with self.subTest(rate=rate), self.assertRaises(ValueError):
+                registry.validate_definition(dict(DEFINITION, input_usd_per_million=rate), self.config)
+        for rate in (0, 0.0001, 999999.9999):
+            registry.validate_definition(dict(DEFINITION, input_usd_per_million=rate), self.config)
+
+    def test_pending_journal_blocks_writes_and_can_restore(self):
+        store = self.make_store()
+        target = self.root / 'gateway/gateway.json'
+        original = target.read_bytes()
+        def crash(): raise SystemExit('simulated abrupt interruption')
+        # A recovery failure leaves a pending manifest, never a false success.
+        with self.assertRaises(SystemExit):
+            registry.commit_files({target: b'candidate'}, crash, recovery=self.root / 'registry/transactions')
+        pending = registry.pending_transactions(self.root / 'registry/transactions')
+        self.assertEqual(len(pending), 1)
+        with self.assertRaises(ValueError): store.change(DEFINITION['id'], DEFINITION, 'test-key')
+        store.helpers.activate_gateway = lambda: None
+        registry.recover_transaction(pending[0], store.helpers, store.prices)
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(registry.pending_transactions(self.root / 'registry/transactions'), [])
+
+    def test_probe_authenticates_and_does_not_follow_redirects(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        requests = []
+        class Backend(BaseHTTPRequestHandler):
+            def log_message(self, *args): pass
+            def do_GET(self):
+                requests.append((self.path, self.headers.get('Authorization')))
+                self.send_response(302)
+                self.send_header('Location', 'http://127.0.0.1:1/private')
+                self.end_headers()
+        backend = HTTPServer(('127.0.0.1', 0), Backend)
+        thread = threading.Thread(target=backend.serve_forever, daemon=True); thread.start()
+        self.addCleanup(backend.server_close); self.addCleanup(backend.shutdown)
+        with self.assertRaises(ValueError):
+            registry.probe(dict(DEFINITION, endpoint='http://127.0.0.1:' + str(backend.server_port)), 'test-key')
+        self.assertEqual(requests, [('/v1/models', 'Bearer test-key')])
+
+    def test_http_auth_host_origin_and_escaped_delete(self):
+        class Store:
+            def list(self): return [DEFINITION]
+            def register(self, value): return value
+            def remove(self, value): self.removed = value
+        store = Store()
+        server = registry.make_server(('127.0.0.1', 0), store, 'test-operator-token')
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        port = server.server_port
+        def request(method, path, headers=None, body=None):
+            conn = http.client.HTTPConnection('127.0.0.1', port)
+            conn.request(method, path, body, headers or {})
+            res = conn.getresponse()
+            result = res.status, dict(res.getheaders()), res.read()
+            conn.close()
+            return result
+        self.assertEqual(request('GET', '/api/v1/models')[0], 401)
+        auth = {'Authorization': 'Bearer test-operator-token'}
+        self.assertEqual(request('GET', '/api/v1/models', auth)[0], 200)
+        self.assertEqual(request('GET', '/api/v1/models?token=test-operator-token', auth)[0], 400)
+        self.assertEqual(request('GET', '/api/v1/models', dict(auth, Host='evil.test'))[0], 403)
+        self.assertEqual(request('GET', '/api/v1/models', dict(auth, Origin='http://evil.test'))[0], 403)
+        self.assertEqual(request('POST', '/api/v1/models', auth, '{}')[0], 415)
+        status, headers, body = request('GET', '/')
+        self.assertEqual(status, 200)
+        self.assertIn("script-src 'self'", headers['Content-Security-Policy'])
+        self.assertNotIn(b'test-operator-token', body)
+        self.assertEqual(request('DELETE', '/api/v1/models/lab%2Fllama', auth)[0], 200)
+        self.assertEqual(store.removed, 'lab/llama')
+
+
+if __name__ == '__main__': unittest.main()
