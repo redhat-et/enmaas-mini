@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Standalone operator registry contracts against a deployed mock-only gateway."""
 import copy
+import contextlib
+import io
+import time
 import http.client
 import json
 import os
@@ -265,6 +268,48 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             registry.probe(dict(DEFINITION, endpoint='http://127.0.0.1:' + str(backend.server_port)), 'test-key')
         self.assertEqual(requests, [('/v1/models', 'Bearer test-key')])
+
+    def test_install_waits_for_authenticated_api_without_double_restart(self):
+        (self.root / 'registry').mkdir()
+        token_path = self.root / 'registry/operator-token'
+        token_path.write_text('test-installed-operator-token')
+        class Store:
+            lists = 0
+            def list(self): self.lists += 1; return []
+        store = Store()
+        server = registry.make_server(('127.0.0.1', 0), store, token_path.read_text())
+        self.addCleanup(server.server_close)
+        started = []
+        def command(args, **kwargs):
+            started.append(args)
+            if args == ['systemctl', 'restart', 'model-registry.service']:
+                timer = threading.Timer(0.15, lambda: threading.Thread(target=server.serve_forever, daemon=True).start())
+                timer.start()
+                self.addCleanup(server.shutdown)
+            return SimpleNamespace(returncode=0)
+        def private(path):
+            return json.dumps(self.config) if path == self.root / 'config.json' else Path(path).read_text().strip()
+        output = io.StringIO()
+        (self.root / 'systemd').mkdir()
+        with patch.object(registry, 'DEPLOY', self.root), patch.object(registry, 'SYSTEMD_UNITS', self.root / 'systemd'), \
+             patch.object(registry, 'REGISTRY_ADDRESS', server.server_address, create=True), \
+             patch.object(registry, 'read_private', side_effect=private), patch.object(registry, 'validate_config', return_value=self.config), \
+             patch.object(registry.os, 'fchown'), patch.object(registry.subprocess, 'run', side_effect=command), contextlib.redirect_stdout(output):
+            registry.install(self.root / 'config.json')
+            self.assertGreater(store.lists, 0, 'installer must observe authenticated API before success')
+        self.assertIn('Local operator registry:', output.getvalue())
+        self.assertNotIn(['systemctl', 'enable', '--now', 'model-registry.service'], started)
+        self.assertEqual(started.count(['systemctl', 'restart', 'model-registry.service']), 1)
+
+    def test_readiness_times_out_without_disclosing_token(self):
+        server = registry.make_server(('127.0.0.1', 0), None, 'unused')
+        address = server.server_address
+        server.server_close()
+        started = time.monotonic()
+        with patch.object(registry, 'REGISTRY_ADDRESS', address, create=True), self.assertRaises(ValueError) as error:
+            registry.wait_ready('private-test-token', timeout=0.1)
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertNotIn('private-test-token', str(error.exception))
 
     def test_http_auth_host_origin_and_escaped_delete(self):
         class Store:

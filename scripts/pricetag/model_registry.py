@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from urllib.parse import urlsplit, unquote
 import urllib.request
 import urllib.error
@@ -30,6 +31,8 @@ ROOT = Path(__file__).resolve().parents[2]
 DEPLOY = Path('/etc/praxis-pricetag')
 USER_UNITS = Path('/etc/containers/systemd/users')
 GATEWAY_LOCK = Path('/run/lock/praxis-gateway.lock')
+SYSTEMD_UNITS = Path('/etc/systemd/system')
+REGISTRY_ADDRESS = ('127.0.0.1', 18088)
 FIELDS = {'id', 'model', 'endpoint', 'context', 'output', 'credential',
           'input_usd_per_million', 'output_usd_per_million'}
 ID = r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}'
@@ -547,6 +550,30 @@ def make_server(address, registry, token):
     return ThreadingHTTPServer(address, Handler)
 
 
+def wait_ready(token, timeout=30):
+    """systemd Type=simple startup is asynchronous; require the authenticated API."""
+    deadline = time.monotonic() + timeout
+    host, port = REGISTRY_ADDRESS
+    request = urllib.request.Request('http://' + host + ':' + str(port) + '/api/v1/models',
+                                     headers={'Authorization': 'Bearer ' + token})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    while time.monotonic() < deadline:
+        try:
+            remaining = max(0.001, deadline - time.monotonic())
+            with opener.open(request, timeout=min(1, remaining)) as response:
+                data = response.read(1048577)
+                if response.status == 200 and len(data) <= 1048576:
+                    body = json.loads(data)
+                    if isinstance(body, dict) and isinstance(body.get('models'), list):
+                        return
+        except urllib.error.HTTPError as error:
+            error.close()
+        except (OSError, ValueError):
+            pass
+        time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+    raise ValueError('registry API did not become ready; inspect model-registry.service before retrying')
+
+
 def install(config_path):
     config = validate_config(json.loads(read_private(config_path)))
     for value in config['credentials'].values():
@@ -562,15 +589,16 @@ def install(config_path):
         fd = os.open(str(token_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, 'w') as stream:
             stream.write(secrets.token_urlsafe(48) + '\n')
-    read_private(token_path)
-    unit = Path('/etc/systemd/system/model-registry.service')
+    token = read_private(token_path)
+    unit = SYSTEMD_UNITS / 'model-registry.service'
     unit.write_text('[Unit]\nDescription=Local operator model registry\nAfter=network.target\n\n[Service]\n'
                     'Type=simple\nUser=root\nUMask=0077\nExecStart=/usr/bin/python3 ' + str(Path(__file__).resolve()) +
                     ' serve\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\n')
     unit.chmod(0o644)
     subprocess.run(['systemctl', 'daemon-reload'], check=True)
-    subprocess.run(['systemctl', 'enable', '--now', 'model-registry.service'], check=True)
+    subprocess.run(['systemctl', 'enable', 'model-registry.service'], check=True)
     subprocess.run(['systemctl', 'restart', 'model-registry.service'], check=True)
+    wait_ready(token)
     print('Local operator registry: http://127.0.0.1:18088/; token file: ' + str(token_path))
 
 
@@ -610,7 +638,7 @@ def main():
         token = read_private(directory / 'operator-token')
         if not re.fullmatch(r'[A-Za-z0-9_-]{32,200}', token):
             raise ValueError('invalid operator token file')
-        make_server(('127.0.0.1', 18088), Registry(config), token).serve_forever()
+        make_server(REGISTRY_ADDRESS, Registry(config), token).serve_forever()
 
 
 if __name__ == '__main__':
