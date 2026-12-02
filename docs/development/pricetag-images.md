@@ -10,7 +10,7 @@ The optional source-build [image workflow](../../.github/workflows/pricetag-imag
 
 | Image repository | Source |
 | --- | --- |
-| `quay.io/redhat-et/secure-single-server-pricetag-metering` | [PriceTag management demo revision](https://github.com/Ladas/pricetag-metering/commit/ce9c6c51b8dff178637003945b517255c54fc853) |
+| `quay.io/redhat-et/secure-single-server-pricetag-metering` | [Canonical PriceTag source revision](https://github.com/redhat-et/pricetag-metering/commit/2157fba166947ebbb786a01060a222b8dab554e1) |
 
 PriceTag includes the management demo, scoped dashboards and the reviewed key, budget and pricing fixes.
 The optional provider/model adapter follow-up is excluded. The canonical

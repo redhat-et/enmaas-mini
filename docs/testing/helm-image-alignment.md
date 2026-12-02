@@ -51,7 +51,9 @@ the proposed source pin. It boots with the existing
 passes for demotion, public boundaries, native OpenAI/Anthropic routing, exact
 request/token/USD accounting, documented CLI/API operations and pricing.
 
-The complete browser run exposes failures in management, key lifecycle,
+The full suite finished with 13 passing checks and four failures. Browser
+relationships, pricing, discounts, team isolation, fixtures and quota-matrix
+checks pass. The browser run exposes failures in management, key lifecycle,
 offboarding and session-boundary scenarios. `account.html` in the Helm image
 has lost all 28 standalone mode blocks present in source revision `e4ba826`.
 The missing controls include key search/status/page size, refresh, pagination
