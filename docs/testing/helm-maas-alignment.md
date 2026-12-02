@@ -91,8 +91,10 @@ schema-gate tests pass; legacy migration/layout tests remain. Shell checks and
 the offline regression suite pass. The Go startup and schema gate also run
 successfully on the RHEL host.
 
-Qualification CI selects the explicit Go candidate while retaining its existing
-metering source baseline `e4ba826`. The released publisher workflow and all
+A separate qualification CI job selects the explicit Go candidate while retaining
+its existing metering source baseline `e4ba826`. The released-runtime demo job
+is preserved unchanged alongside it, including its Python image pin and default
+runtime invocation. The released publisher workflow and all
 released image pins remain unchanged. CI is expected to expose the original
 candidate's bulk-route failure until a repaired canonical image is published.
 
