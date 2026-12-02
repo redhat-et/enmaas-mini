@@ -65,7 +65,8 @@ their assertions would conceal the regression.
 Offline validation passes all 26 commands (445 unittest cases), including
 release-reference consistency. Canonical image publication remains owned by
 `redhat-et/pricetag-metering`; mini's optional source publisher retains its
-separate image namespace. Demo-CI follows the source revision being qualified.
+separate image namespace. A separate demo-CI job follows the source revision being qualified.
+The original demo job retains its baseline source and runtime unchanged.
 Released installer, manual, source-build and publishing defaults remain
 unchanged; the candidate is selected explicitly from
 `configs/pricetag/helm-metering-candidate.json`.
