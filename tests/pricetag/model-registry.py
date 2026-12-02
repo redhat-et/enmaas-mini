@@ -504,19 +504,23 @@ class RegistryTests(unittest.TestCase):
         else: self.fail('connection slots were not released')
 
     def test_install_waits_for_authenticated_api_without_double_restart(self):
-        (self.root / 'registry').mkdir()
         token_path = self.root / 'registry/operator-token'
-        token_path.write_text('test-installed-operator-token')
+        token = 'test-installed-operator-token-12345'
         class Store:
             lists = 0
             def list(self): self.lists += 1; return []
         store = Store()
-        server = registry.make_server(('127.0.0.1', 0), store, token_path.read_text())
+        server = registry.make_server(('127.0.0.1', 0), store, token)
         self.addCleanup(server.server_close)
-        started = []
+        started, directory_events = [], []
+        sync = registry.sync_directory
+        def directory_sync(path):
+            directory_events.append(path)
+            sync(path)
         def command(args, **kwargs):
             started.append(args)
             if args == ['systemctl', 'restart', 'model-registry.service']:
+                self.assertIn(self.root, directory_events, 'new registry directory entry must be durable before startup')
                 timer = threading.Timer(0.15, lambda: threading.Thread(target=server.serve_forever, daemon=True).start())
                 timer.start()
                 self.addCleanup(server.shutdown)
@@ -528,7 +532,9 @@ class RegistryTests(unittest.TestCase):
         with patch.object(registry, 'DEPLOY', self.root), patch.object(registry, 'SYSTEMD_UNITS', self.root / 'systemd'), \
              patch.object(registry, 'REGISTRY_ADDRESS', server.server_address, create=True), \
              patch.object(registry, 'read_private', side_effect=private), patch.object(registry, 'validate_config', return_value=self.config), \
-             patch.object(registry.os, 'fchown'), patch.object(registry.subprocess, 'run', side_effect=command), contextlib.redirect_stdout(output):
+             patch.object(registry.os, 'fchown'), patch.object(registry.secrets, 'token_urlsafe', return_value=token), \
+             patch.object(registry, 'sync_directory', side_effect=directory_sync), \
+             patch.object(registry.subprocess, 'run', side_effect=command), contextlib.redirect_stdout(output):
             registry.install(self.root / 'config.json')
             self.assertGreater(store.lists, 0, 'installer must observe authenticated API before success')
         self.assertIn('Local operator registry:', output.getvalue())

@@ -657,6 +657,8 @@ def install(config_path):
     directory = DEPLOY / 'registry'
     directory.mkdir(mode=0o700, exist_ok=True)
     directory.chmod(0o700)
+    # Persist the registry root itself before any transaction can rely on it.
+    sync_directory(DEPLOY)
     installed_config = directory / 'config.json'
     atomic_write(installed_config, (json.dumps(config, indent=2) + '\n').encode())
     installed_config.chmod(0o600)
