@@ -1,7 +1,13 @@
 # Application images
 
-The installer defaults to the previous qualified, digest-pinned release.
-Use source mode for the latest metering candidate before publication. Praxis,
+The proposed canonical pin is currently blocked by standalone account browser
+regressions. See the [qualification evidence](../../testing/helm-image-alignment.md)
+before using it as a release.
+
+The installer pins the canonical PriceTag image used by enmaas-helm at commit
+`24759932ddb4ef99e0b5cbb58e87ec59333c69d4`. Its source revision is
+`2157fba166947ebbb786a01060a222b8dab554e1`, including standalone PR #149.
+Use source mode to test a different metering revision before publication. Praxis,
 MaaS and PostgreSQL remain pinned published images in either mode; only the
 PriceTag metering image has a source-build mode.
 
@@ -33,7 +39,7 @@ Publication repositories:
 ```text
 quay.io/redhat-et/praxis-ai
 quay.io/redhat-et/enmaas-api
-quay.io/redhat-et/secure-single-server-pricetag-metering
+quay.io/redhat-et/pricetag-metering
 ```
 
 The published images target `linux/amd64`. They are pinned in
@@ -62,15 +68,16 @@ options](providers.md). Never put provider keys in command-line arguments.
 <summary>Build from the latest metering branch</summary>
 
 Source mode defaults to the
-[PriceTag standalone-management branch](https://github.com/redhat-et/pricetag-metering/tree/standalone-management).
+[PriceTag main branch](https://github.com/redhat-et/pricetag-metering/tree/main).
 
-The candidate reuses upstream **My usage** and **API keys** at `/account`, with
-the standalone administration and authorization changes. The previous published
-image has **My keys** at `/management`. The branch resolves to a full commit
+The published image and source candidate reuse upstream **My usage** and
+**API keys** at `/account`, with standalone administration and authorization
+changes. Older fork images used **My keys** at `/management`.
+The branch resolves to a full commit
 before building, recorded in the image label and checked on import.
 
 For the exact reviewed candidate, use
-`--metering-revision e4ba826d5b1469d7f1167428792e498ffb4d92c7`
+`--metering-revision 2157fba166947ebbb786a01060a222b8dab554e1`
 with source mode. Branch mode may include later commits.
 
 ```console

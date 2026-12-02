@@ -22,20 +22,19 @@ ROOT = Path(__file__).resolve().parents[2]
 # image label here, never built from source.
 MAAS_COMMIT = 'aea9c56749117e78dc1a715f7d548b2d569b24d5'
 # Published image provenance remains separate from the source-build candidate.
-METERING_COMMIT = 'ce9c6c51b8dff178637003945b517255c54fc853'
-# The metering source line is the standalone-management branch of
-# redhat-et/pricetag-metering; PR #149 merged, and main also carries the
-# pinned revision. The branch remains the reviewed integration line.
-SOURCE_METERING_COMMIT = 'e4ba826d5b1469d7f1167428792e498ffb4d92c7'
+METERING_COMMIT = '2157fba166947ebbb786a01060a222b8dab554e1'
+# Source qualification builds the canonical published revision by default.
+SOURCE_METERING_COMMIT = '2157fba166947ebbb786a01060a222b8dab554e1'
 METERING_REPO = 'https://github.com/redhat-et/pricetag-metering.git'
-METERING_BRANCH = 'standalone-management'
+METERING_BRANCH = 'main'
 PRAXIS_IMAGE = 'quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc'
 PRAXIS_REVISION = '548f61ccef002f275056982d5104dc161e886210'
 # Derive the local source-build tag from the pin so a re-pin cannot leave a
 # stale label behind (build-metering derives its standalone default the same way).
 METERING_IMAGE = 'localhost/pricetag-metering:standalone-' + SOURCE_METERING_COMMIT[:7]
 PUBLISHED_MAAS_IMAGE = 'quay.io/redhat-et/enmaas-api@sha256:fb8e02ab32223ca91507b112e8aa21b5281445100c7ce2023d06065c70a3ac82'
-PUBLISHED_METERING_IMAGE = 'quay.io/redhat-et/secure-single-server-pricetag-metering@sha256:dabb2f35f54c30c2c387b3bf298b66f3b84a4110ddf3a78a204c7d59c5de2f1a'
+# Match enmaas-helm 24759932ddb4ef99e0b5cbb58e87ec59333c69d4.
+PUBLISHED_METERING_IMAGE = 'quay.io/redhat-et/pricetag-metering@sha256:e3984676f7596a75d25dad4b1c1514d9836ae9017920007e0b9fdea01765457e'
 CACHE = Path('/var/cache/pricetag-installer')
 DEPLOY = Path('/etc/praxis-pricetag')
 ADMIN = Path('/root/pricetag-admin')

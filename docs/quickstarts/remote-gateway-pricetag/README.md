@@ -68,9 +68,7 @@ ssh -t "${SSH_OPTS[@]}" "$RHEL_HOST" \
 ```
 
 Choose providers, enter their keys at hidden prompts, then confirm with `install`.
-For the upstream account/UI candidate described below, choose **Build latest demo
-branches**. **Use tested published images** still installs the previous release,
-whose personal-key page is **My keys** (`/management`). The candidate uses
+The published PriceTag image includes standalone management and uses
 **My usage → API keys** (`/account?tab=keys`); see [image options](images.md).
 
 - **Providers:** OpenAI, an external OpenAI-compatible/Messages service, or both.

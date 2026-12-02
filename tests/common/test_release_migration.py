@@ -39,14 +39,17 @@ assert 'prepare' not in sys.modules
             with self.assertRaisesRegex(ValueError, 'amd64'):
                 images.verify_metadata({**metadata, 'Architecture': 'arm64'}, 'expected')
 
-    def test_publisher_and_installer_use_the_same_repositories_and_pinned_sources(self):
+    def test_external_metering_release_is_separate_from_candidate_publisher(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/pricetag-images.yml').read_text())
         job = workflow['jobs']['build-test-publish']
-        # This repository builds and publishes only the metering image; MaaS
-        # is published by the external enmaas-api pipeline, and the workflow
-        # pulls it straight from the installer's pin at run time.
+        # Canonical metering releases are owned by pricetag-metering. Mini's
+        # optional source-build publisher must retain its separate destination
+        # so a candidate build cannot overwrite the production image namespace.
         image = installer.PUBLISHED_METERING_IMAGE
-        self.assertEqual(image.split('@')[0], job['env']['METERING_IMAGE'])
+        self.assertEqual(image.split('@')[0], 'quay.io/redhat-et/pricetag-metering')
+        self.assertEqual(job['env']['METERING_IMAGE'],
+                         'quay.io/redhat-et/secure-single-server-pricetag-metering')
+        self.assertNotEqual(image.split('@')[0], job['env']['METERING_IMAGE'])
         # Publication must precede switching the installer to the new digest.
         # These pins can differ; published-images.py verifies the installer's
         # digest against its own source revision, not the next build target.

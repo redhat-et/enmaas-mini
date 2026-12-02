@@ -84,11 +84,10 @@ jobs:
         run: |
           set -euo pipefail
           # Independent of private registries or provider credentials. Use the
-          # reviewed metering source candidate, independently of published
-          # image digests. redhat-et/pricetag-metering PR #149 merged; main
-          # now carries the pinned revision, so the immutable SHA fetch no
-          # longer depends on the PR branch staying alive.
-          metering=e4ba826d5b1469d7f1167428792e498ffb4d92c7
+          # canonical published image source revision. Runtime image pull and
+          # provenance checks run separately in validate.yml; the full suite
+          # also qualifies this source revision without provider credentials.
+          metering=2157fba166947ebbb786a01060a222b8dab554e1
           directory="$RUNNER_TEMP/metering"
           git init "$directory"
           # Fetch the immutable pinned commit from the canonical repository.
