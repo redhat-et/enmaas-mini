@@ -427,15 +427,21 @@ class RegistryTests(unittest.TestCase):
             def log_message(self, *args): pass
             def do_GET(self):
                 requests.append((self.path, self.headers.get('Authorization')))
-                self.send_response(302)
-                self.send_header('Location', 'http://127.0.0.1:1/private')
-                self.end_headers()
+                if self.path == '/v1/models':
+                    self.send_response(302)
+                    self.send_header('Location', 'http://127.0.0.1:' + str(self.server.server_port) + '/redirect-target')
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"data": []}')
         backend = HTTPServer(('127.0.0.1', 0), Backend)
         thread = threading.Thread(target=backend.serve_forever, daemon=True); thread.start()
         self.addCleanup(backend.server_close); self.addCleanup(backend.shutdown)
         with self.assertRaises(ValueError):
             registry.probe(dict(DEFINITION, endpoint='http://127.0.0.1:' + str(backend.server_port)), 'test-key')
         self.assertEqual(requests, [('/v1/models', 'Bearer test-key')])
+        self.assertFalse(any(path == '/redirect-target' for path, _ in requests))
 
     def test_idle_and_partial_headers_expire_before_dispatch(self):
         timeout = patch.object(registry, 'REQUEST_TIMEOUT', 0.05, create=True)
