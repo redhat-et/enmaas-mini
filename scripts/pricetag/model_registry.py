@@ -271,8 +271,16 @@ def journal_write(path, value):
 
 
 def pending_transactions(directory):
-    return [p for p in directory.glob('*/manifest.json') if json.loads(p.read_text()).get('status') == 'pending'
-            or (p.parent / 'recovery-required').exists()]
+    pending = []
+    for manifest in directory.glob('*/manifest.json'):
+        # A previous guard unlink may have succeeded visibly but failed fsync.
+        # Make that deletion durable before accepting even a completed journal;
+        # otherwise a crash could resurrect its guard after a later commit.
+        sync_directory(manifest.parent)
+        if (json.loads(manifest.read_text()).get('status') == 'pending'
+                or (manifest.parent / 'recovery-required').exists()):
+            pending.append(manifest)
+    return pending
 
 
 def finish_transaction(manifest, journal, status):

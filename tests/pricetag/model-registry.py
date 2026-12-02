@@ -220,6 +220,53 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b'new')
         self.assertEqual(activated, [b'new'])
 
+    def test_failed_guard_deletion_sync_blocks_restart_and_next_mutation_until_resynced(self):
+        store = self.make_store()
+        sync = registry.sync_directory
+        def fail_after_remove(path):
+            manifest = path / 'manifest.json'
+            if manifest.exists() and json.loads(manifest.read_text())['status'] == 'committed' and not (path / 'recovery-required').exists():
+                raise OSError('injected unsynced guard deletion')
+            sync(path)
+        with patch.object(registry, 'sync_directory', side_effect=fail_after_remove):
+            with self.assertRaises(OSError): store.change(DEFINITION['id'], DEFINITION, 'test-key')
+            snapshots = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file() and 'transactions' not in p.parts}
+            price, keys, calls = copy.deepcopy(self.price_rows), self.secrets.copy(), len(self.calls)
+            with self.subTest(operation='fresh constructor'), self.assertRaises(OSError):
+                registry.Registry(self.config, self.root, store.helpers, store.prices)
+            with self.subTest(operation='existing daemon mutation'), self.assertRaises(OSError):
+                store.change(DEFINITION['id'], dict(DEFINITION, output=2048), 'test-key')
+            for path, content in snapshots.items():
+                self.assertEqual(path.read_bytes(), content, str(path))
+            self.assertEqual(self.price_rows, price)
+            self.assertEqual(self.secrets, keys)
+            self.assertEqual(len(self.calls), calls)
+        resumed = registry.Registry(self.config, self.root, store.helpers, store.prices)
+        self.assertEqual(resumed.list(), [DEFINITION])
+        resumed.change(DEFINITION['id'], dict(DEFINITION, output=2048), 'test-key')
+        self.assertEqual(resumed.list()[0]['output'], 2048)
+
+    def test_fresh_constructor_syncs_completed_unguarded_directories_before_reading_status(self):
+        store = self.make_store()
+        recovery = self.root / 'registry/transactions'
+        folders = [recovery / name for name in ('older', 'newer')]
+        for folder in folders:
+            folder.mkdir(parents=True)
+            (folder / 'manifest.json').write_text(json.dumps(dict(status='committed', files=[], metadata={})))
+        events = []
+        sync, read = registry.sync_directory, Path.read_text
+        def directory_sync(path):
+            events.append(('sync', path))
+            sync(path)
+        def read_text(path, *args, **kwargs):
+            if path.name == 'manifest.json': events.append(('read', path.parent))
+            return read(path, *args, **kwargs)
+        with patch.object(registry, 'sync_directory', side_effect=directory_sync), patch.object(Path, 'read_text', read_text):
+            registry.Registry(self.config, self.root, store.helpers, store.prices)
+        for folder in folders:
+            self.assertIn(('sync', folder), events)
+            self.assertLess(events.index(('sync', folder)), events.index(('read', folder)))
+
     def make_store(self):
         for folder in ('registry', 'gateway', 'catalog', 'quadlets', 'units/995'):
             (self.root / folder).mkdir(parents=True, exist_ok=True)
