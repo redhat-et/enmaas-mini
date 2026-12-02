@@ -229,11 +229,14 @@ class RegistryTests(unittest.TestCase):
         for folder in ('quadlets', 'units/995'):
             (self.root / folder / 'pricetag-gateway.container').write_text('[Container]\nSecret=existing,type=env,target=CUSTOM_MOCK_API_KEY\n')
         self.calls, self.price_rows, self.activation_count = [], [], 0
+        self.secrets = {'existing'}
         def service(*args, **kwargs):
             self.calls.append((args, kwargs))
+            if args[:3] == ('podman', 'secret', 'create'): self.secrets.add(args[3])
+            if args[:3] == ('podman', 'secret', 'rm'): self.secrets.discard(args[3])
             if args[:2] == ('podman', 'inspect'):
                 return SimpleNamespace(stdout='/usr/local/bin/praxis-ai\n')
-            return SimpleNamespace(stdout='')
+            return SimpleNamespace(stdout='', returncode=0)
         def prices(method, resource, payload=None):
             if method == 'GET': return copy.deepcopy(self.price_rows)
             self.price_rows[:] = [p for p in self.price_rows if p['Model'] != payload['model']]
@@ -317,6 +320,81 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual((self.root / 'gateway/gateway.json').read_bytes(), original)
         self.assertEqual(self.price_rows, [])
         self.assertEqual(store.list(), [])
+        self.assertEqual(self.secrets, {'existing'}, 'preflight failure must create no candidate secret')
+
+    def test_only_failed_candidate_secret_is_removed_after_confirmed_rollback(self):
+        store = self.make_store()
+        store.change(DEFINITION['id'], DEFINITION, 'test-key')
+        original_secrets = self.secrets.copy()
+        calls = []
+        def fail_once():
+            calls.append(1)
+            if len(calls) == 1: raise RuntimeError('activation failure')
+        store.helpers.activate_gateway = fail_once
+        with self.assertRaises(RuntimeError):
+            store.change(DEFINITION['id'], dict(DEFINITION, output=2048), 'rotated-key')
+        self.assertEqual(self.secrets, original_secrets)
+        self.assertEqual(store.list(), [DEFINITION])
+        manifests = list((self.root / 'registry/transactions').glob('*/manifest.json'))
+        failed = next(json.loads(p.read_text()) for p in manifests if json.loads(p.read_text())['status']=='rolled_back')
+        self.assertTrue(failed['metadata']['candidate_secret'].startswith('registry-'))
+        self.assertNotIn(failed['metadata']['candidate_secret'], self.secrets)
+        store.remove(DEFINITION['id'])
+        self.assertEqual(self.secrets, original_secrets, 'committed secrets remain for backup replay')
+
+    def test_uncertain_candidate_retained_until_successful_recovery(self):
+        store = self.make_store()
+        def fail(): raise RuntimeError('activation and recovery unavailable')
+        store.helpers.activate_gateway = fail
+        with self.assertRaises(RuntimeError): store.change(DEFINITION['id'], DEFINITION, 'test-key')
+        pending = registry.pending_transactions(self.root / 'registry/transactions')
+        self.assertEqual(len(pending), 1)
+        journal = json.loads(pending[0].read_text())
+        candidate = journal['metadata']['candidate_secret']
+        self.assertIn(candidate, self.secrets)
+        self.assertFalse(any(call[0][:3] == ('podman','secret','rm') for call in self.calls))
+        store.helpers.activate_gateway = lambda: None
+        registry.recover_transaction(pending[0], store.helpers, store.prices)
+        self.assertEqual(self.secrets, {'existing'})
+        self.assertEqual(store.list(), [])
+
+    def test_candidate_cleanup_refuses_active_or_pending_references(self):
+        store = self.make_store()
+        folder = self.root / 'registry/transactions/failed'
+        folder.mkdir(parents=True)
+        manifest = folder / 'manifest.json'
+        unit = self.root / 'quadlets/pricetag-gateway.container'
+        candidate = 'registry-test-candidate'
+        self.secrets.add(candidate)
+        journal = dict(status='rolled_back', files=[], metadata=dict(candidate_secret=candidate, candidate_units=[str(unit)]))
+        manifest.write_text(json.dumps(journal))
+        unit.write_text('[Container]\nSecret=' + candidate + ',type=env,target=REGISTRY_TEST_API_KEY\n')
+        self.assertFalse(registry.cleanup_candidate(manifest, journal, store.helpers))
+        self.assertIn(candidate, self.secrets)
+        unit.write_text('[Container]\n')
+        other = folder.parent / 'pending'
+        other.mkdir()
+        (other / 'manifest.json').write_text(json.dumps(dict(status='pending', files=[])))
+        self.assertFalse(registry.cleanup_candidate(manifest, journal, store.helpers))
+        self.assertIn(candidate, self.secrets)
+        (other / 'manifest.json').unlink()
+        self.assertTrue(registry.cleanup_candidate(manifest, journal, store.helpers))
+        self.assertNotIn(candidate, self.secrets)
+
+    def test_candidate_creation_has_durable_transaction_metadata(self):
+        store = self.make_store()
+        service = store.helpers.service
+        def checked(*args, **kwargs):
+            if args[:3] == ('podman', 'secret', 'create'):
+                pending = registry.pending_transactions(self.root / 'registry/transactions')
+                self.assertEqual(len(pending), 1)
+                journal = json.loads(pending[0].read_text())
+                self.assertEqual(journal['metadata']['candidate_secret'], args[3])
+                self.assertEqual(len(journal['metadata']['candidate_units']), 2)
+            return service(*args, **kwargs)
+        store.helpers.service = checked
+        store.change(DEFINITION['id'], DEFINITION, 'test-key')
+        self.assertEqual(store.list(), [DEFINITION])
 
     def test_rates_match_management_precision_and_bounds(self):
         for rate in (1000000, 0.00001, 999999.99991, 10 ** 400):

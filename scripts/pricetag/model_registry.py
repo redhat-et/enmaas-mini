@@ -283,7 +283,8 @@ def finish_transaction(manifest, journal, status):
 
 
 def commit_files(changes, activate, relabel=lambda paths: None, gid=0, recovery=None,
-                 prepare=lambda: None, rollback_prepare=lambda: None, metadata=None):
+                 prepare=lambda: None, rollback_prepare=lambda: None, metadata=None,
+                 after_rollback=lambda manifest, journal: None):
     recovery = recovery or next(iter(changes)).parent / '.registry-transactions'
     recovery.mkdir(mode=0o700, exist_ok=True)
     recovery.chmod(0o700)
@@ -330,10 +331,29 @@ def commit_files(changes, activate, relabel=lambda paths: None, gid=0, recovery=
         except Exception:
             raise RuntimeError('activation failed; recovery required using ' + str(manifest)) from None
         finish_transaction(manifest, journal, 'rolled_back')
+        after_rollback(manifest, journal)
         raise
     # Activation succeeded. A commit-publication failure must not undo it; the
     # durable guard blocks subsequent changes and permits explicit recovery.
     finish_transaction(manifest, journal, 'committed')
+
+
+def cleanup_candidate(manifest, journal, helpers):
+    """Discard only a failed candidate after durable recovery, never old keys."""
+    candidate = journal.get('metadata', {}).get('candidate_secret')
+    units = journal.get('metadata', {}).get('candidate_units', [])
+    if not candidate or not units or pending_transactions(manifest.parent.parent):
+        return False
+    for unit in units:
+        if any(line.split(',', 1)[0] == 'Secret=' + candidate for line in Path(unit).read_text().splitlines()):
+            return False
+    # Creation may not have been reached or its result may have been ambiguous.
+    # Inspect before removal; an unavailable engine leaves the metadata intact.
+    result = helpers.service('podman', 'secret', 'inspect', candidate, check=False)
+    if result.returncode != 0:
+        return False
+    helpers.service('podman', 'secret', 'rm', candidate, check=True)
+    return True
 
 
 def recover_transaction(manifest, helpers, prices):
@@ -354,6 +374,7 @@ def recover_transaction(manifest, helpers, prices):
         prices('PUT', 'prices', journal['metadata']['restore_price'])
     helpers.activate_gateway()
     finish_transaction(manifest, journal, 'rolled_back')
+    cleanup_candidate(manifest, journal, helpers)
 
 
 def load_helpers():
@@ -473,24 +494,30 @@ class Registry:
             if selected:
                 secret = provider(selected) + '-' + secrets.token_hex(6)
                 target = 'REGISTRY_' + provider(selected)[9:].upper() + '_API_KEY'
-                # stdin only, no credential in argv, stdout or registry state.
-                self.helpers.service('podman', 'secret', 'create', secret, '-', input=key, text=True, check=True)
             else:
                 target = 'REGISTRY_' + provider(previous)[9:].upper() + '_API_KEY'
-            for path in (self.deploy / 'quadlets/pricetag-gateway.container',
-                         USER_UNITS / str(self.account.pw_uid) / 'pricetag-gateway.container'):
+            units = (self.deploy / 'quadlets/pricetag-gateway.container',
+                     USER_UNITS / str(self.account.pw_uid) / 'pricetag-gateway.container')
+            for path in units:
                 lines = [line for line in path.read_text().splitlines() if not line.startswith('Secret=') or not line.endswith(',type=env,target=' + target)]
                 if selected:
                     lines.insert(lines.index('[Container]') + 1, 'Secret=' + secret + ',type=env,target=' + target)
                 changes[path] = ('\n'.join(lines) + '\n').encode()
             self.preflight(changes[gateway_path], target if selected else None)
+            def prepare():
+                if selected:
+                    # Only after preflight and durable candidate metadata, stdin only.
+                    self.helpers.service('podman', 'secret', 'create', secret, '-', input=key, text=True, check=True)
+                    self.set_price(selected)
             def restore_price():
                 if old_price:
                     self.prices('PUT', 'prices', old_price)
             commit_files(changes, self.helpers.activate_gateway, self.helpers.relabel, self.account.pw_gid,
                          recovery=self.directory / 'transactions',
-                         prepare=(lambda: self.set_price(selected)) if selected else (lambda: None),
-                         rollback_prepare=restore_price, metadata={'restore_price': old_price})
+                         prepare=prepare, rollback_prepare=restore_price,
+                         metadata={'restore_price': old_price, 'candidate_secret': secret if selected else None,
+                                   'candidate_units': [str(path) for path in units]},
+                         after_rollback=lambda manifest, journal: cleanup_candidate(manifest, journal, self.helpers))
 
 
 def make_server(address, registry, token):
