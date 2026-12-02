@@ -229,6 +229,14 @@ def patch_gateway(current, previous, selected, base_models):
     return updated
 
 
+def sync_directory(path):
+    descriptor = os.open(str(path), os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def atomic_write(path, data, info=None, gid=0):
     path = Path(path)
     fd, temporary = tempfile.mkstemp(prefix='.registry-', dir=str(path.parent))
@@ -290,6 +298,8 @@ def commit_files(changes, activate, relabel=lambda paths: None, gid=0, recovery=
     manifest = backup / 'manifest.json'
     journal = dict(status='pending', files=records, metadata=metadata or {})
     journal_write(manifest, journal)
+    sync_directory(recovery)
+    sync_directory(recovery.parent)
     try:
         for path, data in changes.items():
             atomic_write(path, data, originals[path][1] if originals[path] else None, gid)

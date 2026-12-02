@@ -7,6 +7,7 @@ import time
 import http.client
 import json
 import os
+import stat
 from pathlib import Path
 import sys
 import tempfile
@@ -129,6 +130,41 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(target.read_text(), 'original')
         self.assertFalse(new.exists())
         self.assertEqual(activations, ['changed', 'original'])
+
+    def test_recovery_directory_entries_are_synced_before_active_write(self):
+        target = self.root / 'active.json'
+        target.write_bytes(b'old')
+        recovery = self.root / 'transactions'
+        events = []
+        sync, write = registry.os.fsync, registry.atomic_write
+        def fsync(fd):
+            info = os.fstat(fd)
+            if stat.S_ISDIR(info.st_mode): events.append(('sync', info.st_ino))
+            return sync(fd)
+        def atomic(path, *args, **kwargs):
+            if path == target: events.append(('active', None))
+            return write(path, *args, **kwargs)
+        with patch.object(registry.os, 'fchown'), patch.object(registry.os, 'fsync', side_effect=fsync), \
+             patch.object(registry, 'atomic_write', side_effect=atomic):
+            registry.commit_files({target: b'new'}, lambda: None, recovery=recovery)
+        before = events[:events.index(('active', None))]
+        self.assertIn(('sync', recovery.stat().st_ino), before)
+        self.assertIn(('sync', recovery.parent.stat().st_ino), before)
+
+    def test_recovery_directory_sync_failure_prevents_active_writes(self):
+        target = self.root / 'active.json'
+        target.write_bytes(b'old')
+        recovery = self.root / 'transactions'
+        sync = registry.os.fsync
+        def fsync(fd):
+            if recovery.exists() and os.fstat(fd).st_ino == recovery.stat().st_ino:
+                raise OSError('injected recovery-directory sync failure')
+            return sync(fd)
+        activated = []
+        with patch.object(registry.os, 'fchown'), patch.object(registry.os, 'fsync', side_effect=fsync), self.assertRaises(OSError):
+            registry.commit_files({target: b'new'}, lambda: activated.append(True), recovery=recovery)
+        self.assertEqual(target.read_bytes(), b'old')
+        self.assertEqual(activated, [])
 
     def make_store(self):
         for folder in ('registry', 'gateway', 'catalog', 'quadlets', 'units/995'):
