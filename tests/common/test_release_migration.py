@@ -24,8 +24,13 @@ class ReleaseMigrationTest(unittest.TestCase):
         self.assertRegex(candidate['revision'], r'^[0-9a-f]{40}$')
         self.assertRegex(candidate['helm_revision'], r'^[0-9a-f]{40}$')
         demo = yaml.safe_load((ROOT / '.github/workflows/pricetag-demo.yml').read_text())
-        self.assertIn('metering=' + candidate['revision'],
-                      '\n'.join(step.get('run', '') for step in demo['jobs']['demo']['steps']))
+        candidate_run = '\n'.join(step.get('run', '')
+                                  for step in demo['jobs']['metering-candidate']['steps'])
+        released_run = '\n'.join(step.get('run', '')
+                                 for step in demo['jobs']['demo']['steps'])
+        self.assertIn('metering=' + candidate['revision'], candidate_run)
+        self.assertNotIn('metering=' + candidate['revision'], released_run)
+        self.assertIn('metering=' + installer.SOURCE_METERING_COMMIT, released_run)
 
     def test_metadata_import_is_independent_of_gateway_test_fixture(self):
         result = subprocess.run([sys.executable, '-c', '''
