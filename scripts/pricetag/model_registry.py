@@ -33,6 +33,8 @@ USER_UNITS = Path('/etc/containers/systemd/users')
 GATEWAY_LOCK = Path('/run/lock/praxis-gateway.lock')
 SYSTEMD_UNITS = Path('/etc/systemd/system')
 REGISTRY_ADDRESS = ('127.0.0.1', 18088)
+REQUEST_TIMEOUT = 30
+MAX_CONNECTIONS = 16
 FIELDS = {'id', 'model', 'endpoint', 'context', 'output', 'credential',
           'input_usd_per_million', 'output_usd_per_million'}
 ID = r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}'
@@ -523,6 +525,7 @@ class Registry:
 def make_server(address, registry, token):
     class Handler(BaseHTTPRequestHandler):
         server_version = 'ModelRegistry'
+        timeout = REQUEST_TIMEOUT
 
         def log_message(self, *args):
             pass  # Paths and headers can contain operator mistakes; never log credentials.
@@ -594,7 +597,33 @@ def make_server(address, registry, token):
             except Exception:
                 self.respond(503, {'error': 'operation failed; inspect service health before retrying'})
         do_GET = do_POST = do_DELETE = do_OPTIONS = handle_request
-    return ThreadingHTTPServer(address, Handler)
+    class OperatorServer(ThreadingHTTPServer):
+        # A local operator needs only a few browser/CLI connections. Reject
+        # excess accepted sockets before creating a thread rather than queueing
+        # unbounded workers behind a semaphore.
+        request_queue_size = MAX_CONNECTIONS
+
+        def __init__(self, *args):
+            self.connection_slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+            super().__init__(*args)
+
+        def process_request(self, request, client_address):
+            if not self.connection_slots.acquire(blocking=False):
+                self.shutdown_request(request)
+                return
+            try:
+                super().process_request(request, client_address)
+            except BaseException:
+                self.connection_slots.release()
+                raise
+
+        def process_request_thread(self, request, client_address):
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                self.connection_slots.release()
+
+    return OperatorServer(address, Handler)
 
 
 def wait_ready(token, timeout=30):

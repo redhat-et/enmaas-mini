@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 import stat
+import socket
 from pathlib import Path
 import sys
 import tempfile
@@ -435,6 +436,66 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             registry.probe(dict(DEFINITION, endpoint='http://127.0.0.1:' + str(backend.server_port)), 'test-key')
         self.assertEqual(requests, [('/v1/models', 'Bearer test-key')])
+
+    def test_idle_and_partial_headers_expire_before_dispatch(self):
+        timeout = patch.object(registry, 'REQUEST_TIMEOUT', 0.05, create=True)
+        timeout.start(); self.addCleanup(timeout.stop)
+        server = registry.make_server(('127.0.0.1', 0), None, 'test-token')
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        for data in (b'', b'GET /api/v1/models HTTP/1.1\r\nHost: 127.0.0.1'):
+            with self.subTest(data=data), socket.create_connection(server.server_address, timeout=0.5) as client:
+                if data: client.sendall(data)
+                client.settimeout(0.5)
+                try: result = client.recv(1)
+                except socket.timeout: self.fail('idle connection survived the parser timeout')
+                self.assertEqual(result, b'', 'idle connection must close before headers finish')
+
+    def test_connection_cap_rejects_excess_and_releases_slots(self):
+        class Store:
+            def list(self): return []
+        limit = patch.object(registry, 'MAX_CONNECTIONS', 2, create=True)
+        limit.start(); self.addCleanup(limit.stop)
+        server = registry.make_server(('127.0.0.1', 0), Store(), 'test-token')
+        self.addCleanup(server.server_close)
+        started = []
+        ready = threading.Event()
+        setup = server.RequestHandlerClass.setup
+        def observed(handler):
+            setup(handler)
+            started.append(1)
+            if len(started) == 2: ready.set()
+        server.RequestHandlerClass.setup = observed
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        first = socket.create_connection(server.server_address, timeout=1)
+        second = socket.create_connection(server.server_address, timeout=1)
+        self.addCleanup(first.close); self.addCleanup(second.close)
+        self.assertTrue(ready.wait(1))
+        with socket.create_connection(server.server_address, timeout=1) as excess:
+            excess.settimeout(1)
+            try: result = excess.recv(1)
+            except socket.timeout: self.fail('excess connection consumed an unbounded handler')
+            self.assertEqual(result, b'')
+        self.assertEqual(len(started), 2, 'excess connection must not spawn a handler')
+        request = ('GET /api/v1/models HTTP/1.1\r\nHost: 127.0.0.1:' + str(server.server_port) +
+                   '\r\nAuthorization: Bearer test-token\r\nConnection: close\r\n\r\n').encode()
+        first.sendall(request)
+        self.assertIn(b'200', first.recv(4096).split(b'\r\n',1)[0])
+        second.close()
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            try:
+                conn = http.client.HTTPConnection(*server.server_address, timeout=0.2)
+                conn.request('GET', '/api/v1/models', headers={'Authorization': 'Bearer test-token'})
+                response = conn.getresponse()
+                self.assertEqual(response.status, 200)
+                response.read(); conn.close()
+                break
+            except (OSError, http.client.HTTPException):
+                conn.close(); time.sleep(0.01)
+        else: self.fail('connection slots were not released')
 
     def test_install_waits_for_authenticated_api_without_double_restart(self):
         (self.root / 'registry').mkdir()
