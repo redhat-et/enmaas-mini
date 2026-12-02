@@ -166,6 +166,59 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b'old')
         self.assertEqual(activated, [])
 
+    def test_published_commit_marker_failure_stays_guarded_without_rollback(self):
+        store = self.make_store()
+        target = self.root / 'gateway/gateway.json'
+        original = target.read_bytes()
+        recovery = self.root / 'registry/transactions'
+        write = registry.journal_write
+        activations = []
+        def fail_after_publish(path, value):
+            write(path, value)
+            if value['status'] == 'committed': raise OSError('injected post-rename fsync failure')
+        with patch.object(registry, 'journal_write', side_effect=fail_after_publish), self.assertRaises(OSError):
+            registry.commit_files({target: b'consistent-new'}, lambda: activations.append(target.read_bytes()), recovery=recovery)
+        self.assertEqual(target.read_bytes(), b'consistent-new')
+        self.assertEqual(activations, [b'consistent-new'])
+        pending = registry.pending_transactions(recovery)
+        self.assertEqual(len(pending), 1)
+        manifest = pending[0]
+        self.assertEqual(json.loads(manifest.read_text())['status'], 'committed')
+        with self.assertRaises(ValueError): store.change(DEFINITION['id'], DEFINITION, 'test-key')
+        with self.assertRaises(ValueError):
+            registry.Registry(self.config, self.root, store.helpers, store.prices)
+        registry.recover_transaction(manifest, store.helpers, store.prices)
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(registry.pending_transactions(recovery), [])
+        self.assertFalse((manifest.parent / 'recovery-required').exists())
+
+    def test_unguarded_historical_commits_remain_nonrecoverable(self):
+        store = self.make_store()
+        folder = self.root / 'registry/transactions/old'
+        folder.mkdir(parents=True)
+        manifest = folder / 'manifest.json'
+        manifest.write_text(json.dumps(dict(status='committed', files=[], metadata={})))
+        self.assertEqual(registry.pending_transactions(folder.parent), [])
+        with self.assertRaises(ValueError): registry.recover_transaction(manifest, store.helpers, store.prices)
+        registry.Registry(self.config, self.root, store.helpers, store.prices)
+
+    def test_guard_removal_sync_failure_never_rolls_back_committed_files(self):
+        target = self.root / 'active.json'
+        target.write_bytes(b'old')
+        recovery = self.root / 'transactions'
+        activated = []
+        sync = registry.sync_directory
+        def fail_after_remove(path):
+            if path.name.startswith('change-') and (path / 'manifest.json').exists():
+                status = json.loads((path / 'manifest.json').read_text())['status']
+                if status == 'committed' and not (path / 'recovery-required').exists():
+                    raise OSError('injected guard removal directory sync failure')
+            sync(path)
+        with patch.object(registry.os, 'fchown'), patch.object(registry, 'sync_directory', side_effect=fail_after_remove), self.assertRaises(OSError):
+            registry.commit_files({target: b'new'}, lambda: activated.append(target.read_bytes()), recovery=recovery)
+        self.assertEqual(target.read_bytes(), b'new')
+        self.assertEqual(activated, [b'new'])
+
     def make_store(self):
         for folder in ('registry', 'gateway', 'catalog', 'quadlets', 'units/995'):
             (self.root / folder).mkdir(parents=True, exist_ok=True)

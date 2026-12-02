@@ -269,7 +269,17 @@ def journal_write(path, value):
 
 
 def pending_transactions(directory):
-    return [p for p in directory.glob('*/manifest.json') if json.loads(p.read_text()).get('status') == 'pending']
+    return [p for p in directory.glob('*/manifest.json') if json.loads(p.read_text()).get('status') == 'pending'
+            or (p.parent / 'recovery-required').exists()]
+
+
+def finish_transaction(manifest, journal, status):
+    # The guard remains recoverable even if journal_write publishes a terminal
+    # status and then fails its directory sync. Never roll back on that failure.
+    journal['status'] = status
+    journal_write(manifest, journal)
+    (manifest.parent / 'recovery-required').unlink(missing_ok=True)
+    sync_directory(manifest.parent)
 
 
 def commit_files(changes, activate, relabel=lambda paths: None, gid=0, recovery=None,
@@ -298,6 +308,7 @@ def commit_files(changes, activate, relabel=lambda paths: None, gid=0, recovery=
     manifest = backup / 'manifest.json'
     journal = dict(status='pending', files=records, metadata=metadata or {})
     journal_write(manifest, journal)
+    atomic_write(backup / 'recovery-required', b'Recovery required until final marker is durable.\n')
     sync_directory(recovery)
     sync_directory(recovery.parent)
     try:
@@ -306,8 +317,6 @@ def commit_files(changes, activate, relabel=lambda paths: None, gid=0, recovery=
         relabel(changes)
         prepare()
         activate()
-        journal['status'] = 'committed'
-        journal_write(manifest, journal)
     except BaseException:
         for path, entry in originals.items():
             if entry:
@@ -320,14 +329,16 @@ def commit_files(changes, activate, relabel=lambda paths: None, gid=0, recovery=
             activate()
         except Exception:
             raise RuntimeError('activation failed; recovery required using ' + str(manifest)) from None
-        journal['status'] = 'rolled_back'
-        journal_write(manifest, journal)
+        finish_transaction(manifest, journal, 'rolled_back')
         raise
+    # Activation succeeded. A commit-publication failure must not undo it; the
+    # durable guard blocks subsequent changes and permits explicit recovery.
+    finish_transaction(manifest, journal, 'committed')
 
 
 def recover_transaction(manifest, helpers, prices):
     journal = json.loads(manifest.read_text())
-    if journal['status'] != 'pending':
+    if journal['status'] != 'pending' and not (manifest.parent / 'recovery-required').exists():
         raise ValueError('only pending transactions require recovery')
     paths = []
     for record in journal['files']:
@@ -342,8 +353,7 @@ def recover_transaction(manifest, helpers, prices):
     if journal.get('metadata', {}).get('restore_price'):
         prices('PUT', 'prices', journal['metadata']['restore_price'])
     helpers.activate_gateway()
-    journal['status'] = 'rolled_back'
-    journal_write(manifest, journal)
+    finish_transaction(manifest, journal, 'rolled_back')
 
 
 def load_helpers():
