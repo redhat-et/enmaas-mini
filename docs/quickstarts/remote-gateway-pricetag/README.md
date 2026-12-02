@@ -231,7 +231,9 @@ python3 "$REPO/scripts/pricetag/harness" opencode --url "$GATEWAY_URL" \
 ## Operations
 
 Use Administration for users, team
-relationships, budgets, onboarding keys and prices; use **My usage → API keys** for personal keys. Provider/model configuration stays in the host CLI
+relationships, budgets, onboarding keys and prices. The released default uses
+**My keys** (`/management`) for personal keys; the source candidate uses
+**My usage → API keys** (`/account?tab=keys`). Provider/model configuration stays in the host CLI
 for the reduced demo image. Personal
 and manager dashboards show scoped usage. For automation, use
 [`scripts/pricetag/api`](management-api.md#remote-https-client) from your workstation

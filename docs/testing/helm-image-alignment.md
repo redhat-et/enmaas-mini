@@ -62,13 +62,30 @@ The canonical image separately passes the same 720-request benchmark, including
 exact per-user ledger and resource checks. Existing tests are retained; removing
 their assertions would conceal the regression.
 
-Offline validation passes all 26 commands (444 unittest cases), including
+Offline validation passes all 26 commands (445 unittest cases), including
 release-reference consistency. Canonical image publication remains owned by
 `redhat-et/pricetag-metering`; mini's optional source publisher retains its
 separate image namespace. Demo-CI follows the source revision being qualified.
 Released installer, manual, source-build and publishing defaults remain
 unchanged; the candidate is selected explicitly from
 `configs/pricetag/helm-metering-candidate.json`.
+
+## Upstream repair
+
+[PriceTag PR #172](https://github.com/redhat-et/pricetag-metering/pull/172)
+restores account key controls and the personal USD budget behind standalone
+MODE blocks. Source commit `28cbf2cdf36d95010e9dadbd00c4bd03f50dcfe2`
+passes all 17 live RHEL suite checks using local test image
+`sha256:c706f858363ebdb4e8e79a8edc316f1962be01558ae7803749f3fe621bfa4daa`.
+The running container's image ID and source label were checked against that
+commit; this is a local repair build, not a canonical registry publication.
+
+Go tests/vet, unchanged cluster golden hashes, the isolated PostgreSQL-backed
+Go suite, 11 key/table JavaScript unit tests, 17 account/admin fixture browser
+scenarios, eight confirmation scenarios and the allowance-race fixture pass.
+CodeRabbit reports no actionable comments on the repair. The published Helm
+digest above remains unqualified until the repair is merged, published and
+the replacement digest is verified through this same sequence.
 
 ## Release gate and limits
 
