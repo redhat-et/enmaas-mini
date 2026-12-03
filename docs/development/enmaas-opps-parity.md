@@ -20,7 +20,7 @@ Quay login is required for installation.
 | --- | --- | --- | --- |
 | Praxis gateway | `quay.io/redhat-et/praxis-ai@sha256:240bcdaa…` (rev `548f61cc`; public mirror of the same source line) | `quay.io/redhat-services-prod/enmaas-tenant/praxis-ai@sha256:bcc31cac…` (redhat-et/praxis-ai line, rev `d7ef08ce`) | Switched — experimental → enmaas-tenant (2026-11-12) → public mirror (2026-11-26, anonymous pull) |
 | Metering | `quay.io/redhat-et/secure-single-server-pricetag-metering@sha256:dabb2f35…` | `quay.io/redhat-services-prod/enmaas-tenant/metering-service@sha256:4c2d485a…` | Unblocked — the standalone management layer is [PR #149](https://github.com/redhat-et/pricetag-metering/pull/149); this repository builds and deploys that source (validated 2026-11-12), and the tenant digest swap lands when the PR merges and Konflux rebuilds |
-| MaaS | `quay.io/redhat-et/enmaas-api@sha256:fb8e02ab…` (rev `aea9c56`) | `quay.io/enmaas/maas-api@sha256:bbf5b77a…` | Switched (2026-11-26) — the published `redhat-et/enmaas-api` key-validation service runs standalone (FastAPI + psycopg, same `api_keys` schema, `X-MaaS-*` header contract and `/internal/v1/api-keys/validate`), so the Ladas Go fork is retired |
+| MaaS | `quay.io/redhat-et/enmaas-api@sha256:cadfb155…` (rev `b169f5a`) | `quay.io/enmaas/maas-api@sha256:bbf5b77a…` | Switched (2026-11-26) — the published `redhat-et/enmaas-api` key-validation service runs standalone (FastAPI + psycopg, same `api_keys` schema, `X-MaaS-*` header contract and `/internal/v1/api-keys/validate`), so the Ladas Go fork is retired |
 | PostgreSQL | `registry.access.redhat.com/hi/postgresql@sha256:52e94353…` (`17.12-fips`, per-arch manifests) | CNPG cluster / RDS (Kubernetes-specific) | Not applicable |
 
 The `quay.io/modden/*` images used by the non-AppSRE EnMaaS-opps environments
@@ -97,7 +97,7 @@ them), then switch the pins once EnMaaS builds include them:
    digest, and the EnMaaS tenant digest follows on Konflux's next build
    cycle.
 2. MaaS: **done** — `redhat-et/enmaas-api` publishes a standalone image
-   (`quay.io/redhat-et/enmaas-api@sha256:fb8e02ab…`, rev `aea9c56`); this
+   (`quay.io/redhat-et/enmaas-api@sha256:cadfb155…`, rev `b169f5a`); this
    repository pins it since 2026-11-26 with a generated `maas.env`
    (`DATABASE_URL` plus policy knobs) and an explicit pre-start
    `python -m app.migrate`, and no longer builds the Ladas Go fork.
