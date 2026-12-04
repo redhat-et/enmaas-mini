@@ -1,5 +1,29 @@
 # Application images
 
+The canonical Helm candidate has not passed standalone browser qualification.
+The released defaults below remain unchanged.
+
+## Helm image qualification
+
+The immutable candidate and Helm inventory revision are recorded in
+`configs/pricetag/helm-metering-candidate.json`. It is explicitly unqualified;
+see [RHEL evidence and blockers](../../testing/helm-image-alignment.md).
+On a **fresh disposable mock RHEL host**, select it with existing image overrides:
+
+```console
+cd ~/secure-single-server
+read -r -p 'Gateway IP or DNS: ' GATEWAY_HOST
+METERING_IMAGE=$(python3 -c 'import json; print(json.load(open("configs/pricetag/helm-metering-candidate.json"))["image"])')
+METERING_REVISION=$(python3 -c 'import json; print(json.load(open("configs/pricetag/helm-metering-candidate.json"))["revision"])')
+sudo scripts/pricetag/install --mode mock --demo-fixture --yes \
+  --hostname "$GATEWAY_HOST" --image-mode published \
+  --metering-image "$METERING_IMAGE" --metering-revision "$METERING_REVISION"
+```
+
+Do not use that candidate for a normal installation. The demo qualification CI
+tests its source revision; the released source-build/publishing defaults remain
+separate until a repaired canonical digest passes the release gate.
+
 The installer defaults to the previous qualified, digest-pinned release.
 Use source mode for the latest metering candidate before publication. Praxis,
 MaaS and PostgreSQL remain pinned published images in either mode; only the

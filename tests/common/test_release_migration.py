@@ -1,5 +1,6 @@
 """Release references and migration instructions must agree across entry points."""
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +15,23 @@ spec.loader.exec_module(installer)
 
 
 class ReleaseMigrationTest(unittest.TestCase):
+    def test_helm_metering_candidate_is_explicit_and_cannot_replace_release_defaults(self):
+        candidate = json.loads((ROOT / 'configs/pricetag/helm-metering-candidate.json').read_text())
+        self.assertIs(candidate['qualified'], False)
+        self.assertNotEqual(candidate['image'], installer.PUBLISHED_METERING_IMAGE)
+        self.assertEqual(candidate['image'].split('@')[0], 'quay.io/redhat-et/pricetag-metering')
+        self.assertRegex(candidate['image'], r'@sha256:[0-9a-f]{64}$')
+        self.assertRegex(candidate['revision'], r'^[0-9a-f]{40}$')
+        self.assertRegex(candidate['helm_revision'], r'^[0-9a-f]{40}$')
+        demo = yaml.safe_load((ROOT / '.github/workflows/pricetag-demo.yml').read_text())
+        candidate_run = '\n'.join(step.get('run', '')
+                                  for step in demo['jobs']['metering-candidate']['steps'])
+        released_run = '\n'.join(step.get('run', '')
+                                 for step in demo['jobs']['demo']['steps'])
+        self.assertIn('metering=' + candidate['revision'], candidate_run)
+        self.assertNotIn('metering=' + candidate['revision'], released_run)
+        self.assertIn('metering=' + installer.SOURCE_METERING_COMMIT, released_run)
+
     def test_metadata_import_is_independent_of_gateway_test_fixture(self):
         result = subprocess.run([sys.executable, '-c', '''
 import runpy, sys, types
