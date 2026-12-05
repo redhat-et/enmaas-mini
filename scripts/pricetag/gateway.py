@@ -35,7 +35,8 @@ def inference_guards(api):
     return filters
 
 
-def render(original, models, origins=None, metrics_address=None, body_authoritative=False):
+def render(original, models, origins=None, metrics_address=None, body_authoritative=False,
+           maas_validate_url='http://pricetag-maas:8080/internal/v1/api-keys/validate'):
     models = validate(models)
     public_catalog = catalog(models, 'openai')
     for entry, model in zip(public_catalog['data'], models):
@@ -62,7 +63,7 @@ def render(original, models, origins=None, metrics_address=None, body_authoritat
         if request_headers is not None:
             filters.remove(request_headers)
         key_filter = {'filter': 'api_key_auth',
-            'validate_url': 'http://pricetag-maas:8080/internal/v1/api-keys/validate',
+            'validate_url': maas_validate_url,
             'token_header': 'authorization' if api == 'openai' else 'x-api-key',
             'cache_ttl_seconds': 0, 'timeout_seconds': 5}
         filters.insert(0, key_filter)

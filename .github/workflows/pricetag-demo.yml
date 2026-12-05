@@ -47,6 +47,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y podman apparmor-utils python3-yaml openssl curl ruby
           python3 tests/pricetag/container-demo-test.py
+          python3 tests/pricetag/maas-runtime.py
           node tests/pricetag/mock-guard.test.cjs
           node tests/pricetag/management-users.test.cjs
           npm ci --prefix tests/pricetag/browser --ignore-scripts
@@ -158,6 +159,7 @@ jobs:
           # Resolve the current installer pins again at the point of use.
           maas="$(python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE)"
           praxis="$(python3 scripts/ci/image_ref.py PRAXIS_IMAGE)"
+          sudo python3 tests/pricetag/maas-contract.py --image "$maas" --report "$RUNNER_TEMP/maas-contract.json"
           sudo env PRAXIS_IMAGE="$praxis" \
             python3 tests/pricetag/routing-image.py
           sudo env PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright-browsers" \
@@ -171,6 +173,9 @@ jobs:
         if: always()
         run: |
           mkdir -p evidence/pricetag-demo
+          if sudo test -f "$RUNNER_TEMP/maas-contract.json"; then
+            sudo cat "$RUNNER_TEMP/maas-contract.json" | tee evidence/pricetag-demo/maas-contract.json >/dev/null
+          fi
           for name in results failure; do
             if sudo test -f "$RUNNER_TEMP/pricetag-demo/$name.json"; then
               sudo cat "$RUNNER_TEMP/pricetag-demo/$name.json" | tee "evidence/pricetag-demo/$name.json" >/dev/null

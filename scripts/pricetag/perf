@@ -59,8 +59,11 @@ def users(args):
     for index in range(args.count):
         subject = f'{args.prefix}-{index:02d}'
         command = [str(ROOT / 'scripts/pricetag/user'), '--subject', subject,
-                   '--monthly-usd', str(args.monthly_usd), '--output', str(args.tokens / (subject + '.key')),
-                   '--maas-url', args.maas_url]
+                   '--monthly-usd', str(args.monthly_usd), '--output', str(args.tokens / (subject + '.key'))]
+        if args.maas_url:
+            command += ['--maas-url', args.maas_url]
+        if args.maas_ca:
+            command += ['--maas-ca', str(args.maas_ca)]
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
     print(f'Created {args.count} distinct users with ${args.monthly_usd} synthetic allowances; credentials: {args.tokens}')
 
@@ -193,7 +196,8 @@ def main():
     p.add_argument('--prefix', required=True)
     p.add_argument('--monthly-usd', type=int, choices=range(1, 10001), default=100)
     p.add_argument('--count', type=int, choices=range(1, 101), default=20)
-    p.add_argument('--maas-url', default='http://127.0.0.1:18086')
+    p.add_argument('--maas-url', help='override the prepared MaaS origin')
+    p.add_argument('--maas-ca', type=Path, help='CA bundle for an explicit MaaS HTTPS origin')
     p = commands.add_parser('run')
     p.add_argument('--url', required=True); p.add_argument('--ca', type=Path, required=True)
     p.add_argument('--tokens', type=Path, required=True); p.add_argument('--output', type=Path, required=True)

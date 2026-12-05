@@ -100,8 +100,7 @@ On the performance RHEL host:
 cd ~/secure-single-server
 PERF_RUN="perf-$(python3 -c 'import uuid; print(uuid.uuid4().hex[:8])')"
 sudo python3 scripts/pricetag/perf users \
-  --tokens "/root/pricetag-admin/$PERF_RUN" --prefix "$PERF_RUN" --count 20 \
-  --maas-url http://127.0.0.1:18086
+  --tokens "/root/pricetag-admin/$PERF_RUN" --prefix "$PERF_RUN" --count 20
 sudo python3 scripts/pricetag/perf run --url https://localhost:8443 \
   --ca /etc/praxis-pricetag/ca.pem --tokens "/root/pricetag-admin/$PERF_RUN" \
   --concurrency 1 5 10 20 --requests 100 --think 0 \
@@ -228,3 +227,12 @@ using this deployment for long-lived users. The tested rootless Podman units use
 the `k8s-file` log driver with no per-container size cap (`-1B`); the short run
 showed stable journald usage, but it does not establish a long-term log bound.
 Set and verify a log rotation limit before running a long-lived service.
+
+To exercise the opt-in MaaS TLS profile in a disposable container fixture, use
+`tests/pricetag/component-images.py --maas-tls` or
+`tests/pricetag/container-demo.py --maas-tls` with the usual image arguments
+and a PriceTag build that supports `MAAS_API_CA_FILE`. The component fixture
+requires a PriceTag login to reject a valid synthetic key with unrelated CA
+trust and then authenticate the same key with the correct MaaS CA. Use the
+full-stack fixture to check the Praxis paths. The user provisioning commands
+use the prepared MaaS origin and CA by default.

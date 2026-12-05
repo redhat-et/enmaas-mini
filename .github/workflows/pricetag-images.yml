@@ -9,6 +9,7 @@ on:
       - scripts/pricetag/install.py
       - scripts/pricetag/build-metering
       - tests/pricetag/component-images.py
+      - tests/pricetag/maas-contract.py
   push:
     branches: [main]
     paths:
@@ -18,6 +19,7 @@ on:
       - scripts/pricetag/install.py
       - scripts/pricetag/build-metering
       - tests/pricetag/component-images.py
+      - tests/pricetag/maas-contract.py
   workflow_dispatch:
 
 permissions:
@@ -78,6 +80,7 @@ jobs:
           # Mirror the metering image's checks: the MaaS digest must resolve
           # to the linux/amd64 image this job builds and tests against.
           test "$(sudo podman image inspect "$maas" --format '{{.Architecture}}')" = amd64
+          sudo python3 tests/pricetag/maas-contract.py --image "$maas" --report "$RUNNER_TEMP/maas-contract.json"
           sudo python3 tests/pricetag/component-images.py --maas-image "$maas" --metering-image localhost/metering:ci
       - name: Publish tested metering image
         if: github.repository == 'redhat-et/enmaas-mini' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

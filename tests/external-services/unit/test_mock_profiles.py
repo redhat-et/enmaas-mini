@@ -69,6 +69,7 @@ class ReplacementSafety(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); state = root / 'state'; deploy = root / 'deploy'
             state.mkdir(); (deploy / 'gateway').mkdir(parents=True)
+            (deploy / 'maas.env').write_text('SECURE=false\n')
             (state / 'providers.json').write_text(json.dumps(original))
             (deploy / 'models.json').write_text(json.dumps(document['models']))
             (deploy / 'gateway/gateway.json').write_text(json.dumps(render(original, document['models'])))

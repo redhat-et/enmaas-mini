@@ -17,10 +17,9 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-# MaaS is always the published enmaas-api image (built from the private
-# redhat-et/enmaas-api source); its revision is only verified against the
-# image label here, never built from source.
-MAAS_COMMIT = 'aea9c56749117e78dc1a715f7d548b2d569b24d5'
+# Public Go MaaS API, using its explicit Kubernetes-free EnMaaS profile.
+# b169f5a includes the EnMaaS bulk-revoke route registered by maas-api #3.
+MAAS_COMMIT = 'b169f5a725c30edfb2aafaa289d3621ffaf27345'
 # Published image provenance remains separate from the source-build candidate.
 METERING_COMMIT = 'ce9c6c51b8dff178637003945b517255c54fc853'
 # The metering source line is the standalone-management branch of
@@ -34,7 +33,7 @@ PRAXIS_REVISION = '548f61ccef002f275056982d5104dc161e886210'
 # Derive the local source-build tag from the pin so a re-pin cannot leave a
 # stale label behind (build-metering derives its standalone default the same way).
 METERING_IMAGE = 'localhost/pricetag-metering:standalone-' + SOURCE_METERING_COMMIT[:7]
-PUBLISHED_MAAS_IMAGE = 'quay.io/redhat-et/enmaas-api@sha256:fb8e02ab32223ca91507b112e8aa21b5281445100c7ce2023d06065c70a3ac82'
+PUBLISHED_MAAS_IMAGE = 'quay.io/redhat-et/enmaas-api@sha256:cadfb155250de3db167888f82eb532122aa7b4e0ad55f9c22a849b61eb295878'
 PUBLISHED_METERING_IMAGE = 'quay.io/redhat-et/secure-single-server-pricetag-metering@sha256:dabb2f35f54c30c2c387b3bf298b66f3b84a4110ddf3a78a204c7d59c5de2f1a'
 CACHE = Path('/var/cache/pricetag-installer')
 DEPLOY = Path('/etc/praxis-pricetag')
@@ -199,7 +198,8 @@ def parse_args(argv=None):
     p.add_argument('--pricetag-messages-url', help=argparse.SUPPRESS)
     p.add_argument('--pricetag-openai-url', help=argparse.SUPPRESS)
     p.add_argument('--monthly-usd', type=int, default=5, help='default per-user monthly USD allowance; default 5')
-    p.add_argument('--tls-bundle', type=Path, help='pre-issued server.pem, server.key and ca.pem')
+    p.add_argument('--tls-bundle', type=Path, help='pre-issued server.pem, server.key and ca.pem for Praxis ingress')
+    p.add_argument('--maas-tls-bundle', type=Path, help='pre-issued server.pem, server.key and ca.pem for the internal MaaS service')
     p.add_argument('--oidc-config', type=Path, help='private JSON file for external OIDC login')
     p.add_argument('--maas-database-url-file', type=Path,
                    help='private URL file for the existing external maas database')
@@ -217,10 +217,10 @@ def parse_args(argv=None):
                    help='metering source build or digest-pinned published images; MaaS is always published')
     p.add_argument('--praxis-image', help='Praxis image with @sha256 digest; requires --praxis-revision')
     p.add_argument('--praxis-revision', help='expected full Git SHA in the selected Praxis image label')
-    p.add_argument('--maas-image', help='published enmaas-api MaaS image, including @sha256 digest')
+    p.add_argument('--maas-image', help='published Go maas-api MaaS image, including @sha256 digest')
     p.add_argument('--metering-image', help='published PriceTag image, including @sha256 digest')
     p.add_argument('--maas-revision',
-                   help='full enmaas-api source SHA expected in the published MaaS image label')
+                   help='full maas-api source SHA expected in the published MaaS image label')
     metering_source = p.add_mutually_exclusive_group()
     metering_source.add_argument('--metering-revision', help='full PriceTag source SHA to build or verify')
     metering_source.add_argument('--metering-branch', help='source mode: branch in the PriceTag source repository')
@@ -318,7 +318,7 @@ def parse_args(argv=None):
         else:
             args.image_mode = 'published'
     for component in ('maas', 'metering'):
-        # MaaS is always the published enmaas-api image; source mode only
+        # MaaS is always the published Go maas-api image; source mode only
         # selects the metering build.
         image = getattr(args, component + '_image')
         if args.image_mode == 'source' and component == 'metering':
@@ -348,6 +348,8 @@ def parse_args(argv=None):
             setattr(args, component + '_revision', expected)
         if not re.fullmatch(r'[0-9a-f]{40}', getattr(args, component + '_revision')):
             p.error('--' + component + '-revision must be a full lowercase Git commit SHA')
+    if args.maas_tls_bundle and args.metering_revision == METERING_COMMIT:
+        p.error('--maas-tls-bundle requires a PriceTag build that supports MAAS_API_CA_FILE')
     args.provider = list(dict.fromkeys(args.provider))
     return args
 
@@ -383,7 +385,7 @@ def collect_providers(args, helper):
 
 def acquire_images(args, arch):
     stage(3, 'Acquire application images')
-    # MaaS is always the published enmaas-api image; source mode only builds
+    # MaaS is always the published Go maas-api image; source mode only builds
     # the metering component from its reviewed source line.
     print('  MaaS image: ' + args.maas_image, flush=True)
     run(['podman', 'pull', args.maas_image], label='Pulling MaaS')
@@ -419,24 +421,17 @@ def acquire_images(args, arch):
         if actual_arch != arch:
             raise ValueError('Image architecture does not match this host: ' + image)
         if image == args.maas_image:
-            # start runs `python -m app.migrate` from this image's working
-            # directory before the service starts. Assert that documented
-            # contract here — the working directory, the absence of an
-            # entrypoint (the migration is a plain command override on a
-            # CMD-based image), and that the module imports with no network
-            # or database — so a future pin bump to a differently laid-out
-            # image fails during installation instead of at every start.
+            # The Go service embeds its migrations and applies them at startup.
+            # Check its binary/layout without network access or credentials.
             layout = run(['podman', 'image', 'inspect', image, '--format',
                           '{{.Config.WorkingDir}}|{{.Config.Entrypoint}}'], True)
             workdir, _, entrypoint = layout.partition('|')
-            if workdir != '/srv/enmaas-api' or entrypoint not in ('', '[]'):
-                raise ValueError('MaaS image lacks the documented CMD-based migration layout '
-                                 '(/srv/enmaas-api, no entrypoint): ' + image)
+            if workdir != '/app' or entrypoint not in ('', '[]'):
+                raise ValueError('MaaS image lacks the documented Go layout (/app, no entrypoint): ' + image)
             run(['podman', 'run', '--rm', '--pull=never', '--read-only', '--cap-drop', 'all',
                  '--security-opt', 'no-new-privileges', '--network', 'none',
-                 '--workdir', '/srv/enmaas-api', '-e', 'PYTHONDONTWRITEBYTECODE=1',
-                 image, 'python', '-c', 'import app.migrate'],
-                label='Verifying MaaS migration layout')
+                 '--user', '1001:1001', image, '/app/maas-api', '--help'],
+                label='Verifying MaaS binary')
     return images
 
 
@@ -480,9 +475,14 @@ def install(args):
             raise ValueError('This metering revision has no OIDC handler; select the tested source-build candidate')
         from oidc_config import load as load_oidc
         load_oidc(args.oidc_config, f'https://{args.hostname}:8443')
-    if args.tls_bundle is not None:
+    if args.tls_bundle or args.maas_tls_bundle:
         from tls_bundle import validate as validate_tls_bundle
-        validate_tls_bundle(args.tls_bundle, args.hostname)
+        from tls_bundle import validate_maas_bundle
+        from maas_transport import MAAS_HOST
+        if args.tls_bundle:
+            validate_tls_bundle(args.tls_bundle, args.hostname)
+        if args.maas_tls_bundle:
+            validate_maas_bundle(args.maas_tls_bundle, MAAS_HOST)
     preflight(args.mode)
     helper = provider_module()
     stage(1, 'Validate provider setup')
@@ -531,6 +531,8 @@ def install(args):
         command += ['--oidc-config', args.oidc_config]
     if args.tls_bundle is not None:
         command += ['--tls-bundle', args.tls_bundle]
+    if args.maas_tls_bundle is not None:
+        command += ['--maas-tls-bundle', args.maas_tls_bundle]
     if not args.sample_users:
         command += ['--no-sample-users']
     if args.mode == 'mock':

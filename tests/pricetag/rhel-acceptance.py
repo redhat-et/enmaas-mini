@@ -18,6 +18,8 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
+from maas_transport import host_client
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -132,13 +134,15 @@ def main():
         f"SELECT count(*) FROM partner_user_logins WHERE username='{subject}'")) == 1)
     check('personal allowance is five dollars', allowance() == 5)
 
+    maas_url, maas_client = host_client()
+
     def maas(path, body=None, who=subject, method=None):
-        req = urllib.request.Request('http://127.0.0.1:18086' + path,
+        req = urllib.request.Request(maas_url + path,
              None if body is None else json.dumps(body).encode(), method=method,
              headers={'Content-Type': 'application/json', 'X-MaaS-Username': who,
                       'X-MaaS-Group': '["system:authenticated"]'})
         try:
-            with noauth.open(req, timeout=15) as response:
+            with maas_client.open(req, timeout=15) as response:
                 return response.status, json.load(response)
         except urllib.error.HTTPError as error:
             return error.code, None
