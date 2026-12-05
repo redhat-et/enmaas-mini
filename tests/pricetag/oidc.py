@@ -91,6 +91,10 @@ class OIDC(unittest.TestCase):
             self.assertFalse('/api/v1/users/'.startswith(rule['path_prefix']) if 'path_prefix' in rule else False)
 
     def test_prepare_writes_private_oidc_settings_and_only_leaf_tls(self):
+        self.check_prepared_catalog(False)
+        self.check_prepared_catalog(True)
+
+    def check_prepared_catalog(self, catalog_enabled):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             config, admin = root/'config', root/'admin'
@@ -109,6 +113,8 @@ class OIDC(unittest.TestCase):
                     '--price-sources', str(prices), '--directory', str(config),
                     '--admin-directory', str(admin), '--oidc-config', str(oidc),
                     '--tls-bundle', str(root)]
+            if catalog_enabled:
+                args.append('--standalone-model-catalog')
             for flag in ('--metering-image', '--maas-image', '--praxis-image'):
                 args += [flag, 'sha256:' + 'a'*64]
             output = io.StringIO()
@@ -143,6 +149,22 @@ class OIDC(unittest.TestCase):
             self.assertNotEqual(partner_secret, (config/'management-secret').read_text().strip())
             self.assertEqual((config/'partner-secret').stat().st_mode & 0o777, 0o600)
             self.assertEqual((config/'metering.env').stat().st_mode & 0o777, 0o640)
+            catalog_secret_path = admin/'catalog-secret'
+            if catalog_enabled:
+                catalog_secret = catalog_secret_path.read_text().strip()
+                self.assertTrue(catalog_secret)
+                self.assertIn('MODEL_CATALOG_SOURCE=standalone-file\n', env)
+                self.assertIn('MODEL_CATALOG_API_SECRET=' + catalog_secret + '\n', env)
+                self.assertEqual(catalog_secret_path.stat().st_mode & 0o777, 0o600)
+                self.assertNotIn(catalog_secret, output.getvalue())
+                self.assertNotIn(catalog_secret, (config/'quadlets/pricetag-metering.container').read_text())
+                self.assertNotEqual(catalog_secret, partner_secret)
+                self.assertNotEqual(catalog_secret, (config/'management-secret').read_text().strip())
+                self.assertNotEqual(catalog_secret, (config/'m2m-secret').read_text().strip())
+            else:
+                self.assertNotIn('MODEL_CATALOG_', env)
+                self.assertFalse(catalog_secret_path.exists())
+
             self.assertEqual((admin/'tls/server-key.pem').stat().st_mode & 0o777, 0o600)
             unit = (config/'quadlets/pricetag-metering.container').read_text()
             self.assertIn('AddHost=issuer.example:10.0.0.11\n', unit)

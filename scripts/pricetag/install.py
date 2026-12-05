@@ -512,6 +512,8 @@ def install(args):
     stage(4, 'Import images into the service account')
     ids = [import_image(image, prefix, component) for component, image in
            zip(('Praxis', 'MaaS', 'PriceTag metering'), (args.praxis_image, *application_images))]
+    catalog_source = run([*prefix, 'podman', 'image', 'inspect', ids[2], '--format',
+                          '{{index .Labels "io.enmaas.pricetag.model-catalog-source"}}'], True)
     stage(5, 'Configure providers, TLS and budgets')
     for name, settings, key in prepared:
         helper.save_provider(name, settings, key)
@@ -527,6 +529,8 @@ def install(args):
                     '--metering-database-url-file', args.metering_database_url_file]
         if args.external_database_ca_file is not None:
             command += ['--external-database-ca-file', args.external_database_ca_file]
+    if catalog_source == 'standalone-file':
+        command += ['--standalone-model-catalog']
     if args.oidc_config is not None:
         command += ['--oidc-config', args.oidc_config]
     if args.tls_bundle is not None:
@@ -558,6 +562,8 @@ def install(args):
     print('Dashboard: https://' + args.hostname + ':8443/login')
     print('CA: /etc/praxis-pricetag/ca.pem')
     print('Keys: /root/pricetag-admin/' + ('{admin,alice,bob}.key' if args.sample_users else 'admin.key'))
+    if catalog_source == 'standalone-file':
+        print('PriceTag catalog credential: /root/pricetag-admin/catalog-secret')
     if not args.sample_users:
         print('Create an inference user next: docs/quickstarts/remote-gateway-pricetag/users.md')
     print('\nNext: open the dashboard, then connect OpenCode (quickstart steps 4–6).')

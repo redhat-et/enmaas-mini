@@ -248,3 +248,18 @@ a denied request automatically.
 management stays private. Keys expire within 90 days; revoking a key does not
 end an existing dashboard session. Retention, upgrades and recovery still need
 qualification. [Details](users.md#limits)
+
+### Configured model discovery through PriceTag
+
+When the selected PriceTag image declares standalone catalog support, the
+installer configures the existing read-only catalog projection and creates a
+separate bearer in `/root/pricetag-admin/catalog-secret` (mode `0600`). The
+bearer is for `GET /api/v1/models` on the loopback PriceTag service
+(`127.0.0.1:18087`). Supply it through the CLI's `ENMAAS_TOKEN` environment
+when running `enmaas models list` against that service. Use the protected
+local operator session or an SSH tunnel for remote access.
+
+The endpoint reports configured model IDs and logical providers. Praxis
+provides gateway discovery, and the PriceTag admin catalog shows upstream
+targets. Images without the `io.enmaas.pricetag.model-catalog-source=standalone-file`
+label follow the existing installation path.

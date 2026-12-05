@@ -91,9 +91,27 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(file.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.commands[-1][0], 'curl')
         self.assertIn('--cacert', self.commands[-1])
+        self.assertNotIn('--standalone-model-catalog', command)
+        self.assertNotIn('catalog-secret', self.output.getvalue())
         self.assertNotIn('--insecure', self.commands[-1])
         self.assertIn('Installation complete', self.output.getvalue())
         self.assertNotIn('Benchmark: sudo',self.output.getvalue())
+
+    def test_catalog_source_uses_capability_of_exact_imported_image(self):
+        original = installer.run
+
+        def run(command, *args, **kwargs):
+            original(command, *args, **kwargs)
+            if command[:4] == ['service-user', 'podman', 'image', 'inspect']:
+                self.assertEqual(command[4], 'sha256:' + '3' * 64)
+                self.assertEqual(command[-1], '{{index .Labels "io.enmaas.pricetag.model-catalog-source"}}')
+                return 'standalone-file'
+            return ''
+
+        with patch.object(installer, 'run', side_effect=run):
+            installer.install(self.args())
+        self.assertIn('--standalone-model-catalog', self.preparation())
+        self.assertIn('catalog-secret', self.output.getvalue())
 
     def test_real_providers_export_without_mock_and_hide_credentials(self):
         args = self.args('--mode', 'real', '--provider', 'openai', '--provider', 'external',

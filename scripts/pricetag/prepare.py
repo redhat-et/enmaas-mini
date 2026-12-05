@@ -296,6 +296,8 @@ def main():
     parser.add_argument('--praxis-image', required=True, help='local immutable image ID containing MaaS auth and metering filters')
     parser.add_argument('--maas-image', required=True, help='local immutable cluster-free MaaS API image ID')
     parser.add_argument('--metering-image', required=True, help='local image ID sha256:... in praxis-svc storage')
+    parser.add_argument('--standalone-model-catalog', action='store_true',
+                        help='enable the standalone model catalog for a verified compatible PriceTag image')
     parser.add_argument('--hostname', required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--vllm-only', action='store_true',
@@ -447,6 +449,11 @@ def main():
         maas_url = external_application_url(maas_url, ca_configured)
     m2m_secret = secrets.token_urlsafe(48)
     management_secret = secrets.token_urlsafe(48)
+    catalog_env = {}
+    if args.standalone_model_catalog:
+        catalog_secret = secrets.token_urlsafe(48)
+        (args.admin_directory / 'catalog-secret').write_text(catalog_secret + '\n')
+        catalog_env = {'MODEL_CATALOG_SOURCE': 'standalone-file', 'MODEL_CATALOG_API_SECRET': catalog_secret}
     if oidc_env:
         partner_secret = secrets.token_urlsafe(48)
         oidc_env['USER_MANAGEMENT_API_SECRET'] = partner_secret
@@ -468,7 +475,7 @@ def main():
         'KEY_SERVICE_GROUPS_HEADER': 'X-MaaS-Group',
         'PARTNER_USER_KEY_GROUP': 'system:authenticated',
         'SUPERADMIN_USERS': 'admin', 'MONTHLY_TOKEN_QUOTA': '10000000000', 'TZ': 'UTC',
-        'MAAS_VALIDATE_URL': 'http://pricetag-maas:8080/internal/v1/api-keys/validate', **oidc_env})
+        'MAAS_VALIDATE_URL': 'http://pricetag-maas:8080/internal/v1/api-keys/validate', **oidc_env, **catalog_env})
     if oidc_ca is not None:
         shutil.copyfile(oidc_ca, args.directory / 'oidc-ca.pem')
     (args.directory / 'm2m-secret').write_text(m2m_secret + '\n')
