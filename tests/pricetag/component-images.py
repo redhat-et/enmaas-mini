@@ -96,7 +96,8 @@ def main():
             env.write_text(f'DATABASE_URL=postgres://postgres:{password}@db:5432/metering?sslmode=disable\n'
                            'M2M_AUTH_REQUIRED=true\nM2M_SHARED_SECRET=' + secrets.token_hex(32) + '\n'
                            'SESSION_SECRET=' + secrets.token_hex(32) + '\n'
-                           'MAAS_VALIDATE_URL=http://maas:8080/internal/v1/api-keys/validate\n')
+                           'MAAS_VALIDATE_URL=http://maas:8080/internal/v1/api-keys/validate\n'
+                           'MAAS_VALIDATE_ALLOW_HTTP=true\n')
             env.chmod(0o600)
             podman('run', '-d', '--name', metering, *common, '--env-file', env, args.metering_image)
             metering_url = 'http://' + podman('port', metering, '8080/tcp')
