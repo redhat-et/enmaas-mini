@@ -9,6 +9,7 @@ on:
       - scripts/pricetag/install.py
       - scripts/pricetag/build-metering
       - tests/pricetag/component-images.py
+      - tests/pricetag/maas-contract.py
   push:
     branches: [main]
     paths:
@@ -18,6 +19,7 @@ on:
       - scripts/pricetag/install.py
       - scripts/pricetag/build-metering
       - tests/pricetag/component-images.py
+      - tests/pricetag/maas-contract.py
   workflow_dispatch:
 
 permissions:
@@ -37,7 +39,7 @@ jobs:
       # Metering builds from the pinned revision of redhat-et/pricetag-metering;
       # main has carried it since PR #149 merged. MaaS is no longer built here:
       # the installer pins the published quay.io/redhat-et/enmaas-api image.
-      METERING_REVISION: e4ba826d5b1469d7f1167428792e498ffb4d92c7
+      METERING_REVISION: 20fa70499a0b02e49d0d54abae99854c77760e7c
       METERING_IMAGE: quay.io/redhat-et/secure-single-server-pricetag-metering
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -78,6 +80,7 @@ jobs:
           # Mirror the metering image's checks: the MaaS digest must resolve
           # to the linux/amd64 image this job builds and tests against.
           test "$(sudo podman image inspect "$maas" --format '{{.Architecture}}')" = amd64
+          sudo python3 tests/pricetag/maas-contract.py --image "$maas" --report "$RUNNER_TEMP/maas-contract.json"
           sudo python3 tests/pricetag/component-images.py --maas-image "$maas" --metering-image localhost/metering:ci
       - name: Publish tested metering image
         if: github.repository == 'redhat-et/enmaas-mini' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

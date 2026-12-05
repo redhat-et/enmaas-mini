@@ -12,8 +12,8 @@ The optional provider/model adapter follow-up is excluded. These changes are
 fork dependencies, not merged upstream features.
 
 MaaS is no longer built by this repository: the installer pins the published
-`quay.io/redhat-et/enmaas-api` image (built from the private
-`redhat-et/enmaas-api` source), and the workflow's component test exercises
+`quay.io/redhat-et/enmaas-api` image from the public
+[maas-api repository](https://github.com/redhat-et/maas-api), and the workflow's component test exercises
 the locally built metering image against that published MaaS pin.
 
 PriceTag uses the repository's packaging-only Containerfile. Application commits
@@ -94,3 +94,7 @@ This pulls images using an empty registry credential file; it does not run the
 applications or replace deployment qualification. The manual image references,
 installer defaults and publisher source/repository settings are also checked by
 the offline suite.
+
+The Go MaaS image is published upstream. Installer and CI consume the same
+digest; see [runtime and release qualification](maas-api.md). This repository
+does not build or publish a MaaS image.

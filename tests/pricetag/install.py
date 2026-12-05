@@ -306,7 +306,7 @@ class InstallTest(unittest.TestCase):
                     if command[-1] == '{{.Architecture}}':
                         return 'amd64'
                     if command[-1] == '{{.Config.WorkingDir}}|{{.Config.Entrypoint}}':
-                        return '/srv/enmaas-api|[]'
+                        return '/app|[]'
                     return {installer.PRAXIS_IMAGE: installer.PRAXIS_REVISION,
                             args.maas_image: args.maas_revision,
                             installer.METERING_IMAGE: resolved}[command[3]]
@@ -342,7 +342,7 @@ class InstallTest(unittest.TestCase):
                 if command[-1] == '{{.Architecture}}':
                     return 'amd64'
                 if command[-1] == '{{.Config.WorkingDir}}|{{.Config.Entrypoint}}':
-                    return '/srv/enmaas-api|[]'
+                    return '/app|[]'
                 return {installer.PRAXIS_IMAGE: installer.PRAXIS_REVISION,
                         args.maas_image: args.maas_revision,
                         args.metering_image: args.metering_revision}[command[3]]
@@ -369,12 +369,12 @@ class InstallTest(unittest.TestCase):
                 return {installer.PRAXIS_IMAGE: installer.PRAXIS_REVISION,
                         args.maas_image: args.maas_revision,
                         args.metering_image: args.metering_revision}[command[3]]
-        # start's `python -m app.migrate --workdir /srv/enmaas-api` contract
+        # The Go image's documented binary/layout contract
         # — a CMD-based image with no entrypoint — must be caught at acquire
         # time, before deployment.
-        for layout in ('/elsewhere|[]', '/srv/enmaas-api|[./wrapper.sh]'):
+        for layout in ('/elsewhere|[]', '/app|[./wrapper.sh]'):
             with self.subTest(layout=layout), patch.object(installer, 'run', side_effect=execute):
-                with self.assertRaisesRegex(ValueError, 'migration layout'):
+                with self.assertRaisesRegex(ValueError, 'Go layout'):
                     installer.acquire_images(args, 'amd64')
 
     def test_praxis_override_requires_digest_and_matching_revision_option(self):
@@ -404,7 +404,7 @@ class InstallTest(unittest.TestCase):
                 if command[-1] == '{{.Architecture}}':
                     return 'amd64'
                 if command[-1] == '{{.Config.WorkingDir}}|{{.Config.Entrypoint}}':
-                    return '/srv/enmaas-api|[]'
+                    return '/app|[]'
                 return revisions[command[3]]
         with patch.object(installer, 'run', side_effect=execute) as runner:
             installer.acquire_images(args, 'amd64')
@@ -428,7 +428,7 @@ class InstallTest(unittest.TestCase):
                     if command[-1] == '{{.Architecture}}':
                         return 'amd64'
                     if command[-1] == '{{.Config.WorkingDir}}|{{.Config.Entrypoint}}':
-                        return '/srv/enmaas-api|[]'
+                        return '/app|[]'
                     return {installer.PRAXIS_IMAGE: installer.PRAXIS_REVISION,
                             args.maas_image: args.maas_revision,
                             installer.METERING_IMAGE: args.metering_revision}[command[3]]
@@ -453,7 +453,7 @@ class InstallTest(unittest.TestCase):
                     if command[-1] == '{{.Architecture}}':
                         return 'amd64'
                     if command[-1] == '{{.Config.WorkingDir}}|{{.Config.Entrypoint}}':
-                        return '/srv/enmaas-api|[]'
+                        return '/app|[]'
                     return {installer.PRAXIS_IMAGE: installer.PRAXIS_REVISION,
                             args.maas_image: args.maas_revision,
                             installer.METERING_IMAGE: args.metering_revision}[command[3]]

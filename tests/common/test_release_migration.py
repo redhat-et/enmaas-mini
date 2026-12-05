@@ -1,5 +1,6 @@
 """Release references and migration instructions must agree across entry points."""
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -72,6 +73,25 @@ assert 'prepare' not in sys.modules
             self.assertIn("github.repository == 'redhat-et/enmaas-mini'", condition)
             self.assertIn("github.ref == 'refs/heads/main'", condition)
             self.assertIn("github.event_name != 'pull_request'", condition)
+
+    def test_maas_release_contract_and_demo_use_installer_digest(self):
+        for name in ('pricetag-demo.yml', 'pricetag-images.yml'):
+            with self.subTest(workflow=name):
+                document = yaml.safe_load((ROOT / '.github/workflows' / name).read_text())
+                steps = next(iter(document['jobs'].values()))['steps']
+                contract = next(step['run'] for step in steps
+                                if 'maas-contract.py' in step.get('run', ''))
+                self.assertIn('python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE', contract)
+                self.assertIn('maas-contract.py --image "$maas"', contract)
+                self.assertIn('--report "$RUNNER_TEMP/maas-contract.json"', contract)
+                serialized = json.dumps(steps)
+                self.assertNotIn('build-maas', serialized)
+                self.assertNotIn('localhost/maas:', serialized)
+                consumer = next(step['run'] for step in steps
+                                if any(script in step.get('run', '') for script in
+                                       ('python3 tests/pricetag/container-demo.py', 'component-images.py --maas-image')))
+                self.assertIn('python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE', consumer)
+                self.assertIn('--maas-image "$maas"', consumer)
 
     def test_aws_clone_enters_the_created_directory(self):
         source = (ROOT / 'docs/testing/aws-pricetag.md').read_text()

@@ -474,59 +474,19 @@ def main():
     (args.directory / 'm2m-secret').write_text(m2m_secret + '\n')
     maas_url = (maas_url if external_database else
                 f'postgres://maas:{maas_password}@pricetag-db:5432/maas?sslmode=disable')
-    # enmaas-api reads its runtime contract from DATABASE_URL plus the policy
-    # knobs below; PORT pins the plain-HTTP listener the loopback health
-    # checks and the gateway's MAAS_VALIDATE_URL expect. It creates no
-    # tables at startup, so start runs the idempotent app.migrate before the
-    # service. Metrics stay disabled to keep the prior exposure posture
-    # (nothing scraped the loopback port).
-    # Trust is network-scoped and deliberately wider than the previous
-    # per-peer restriction: enmaas-api honors X-MaaS-Username/X-MaaS-Group
-    # from any peer and offers no trusted-proxy restriction (verified
-    # against its published source), so every container on
-    # pricetag-private — the PostgreSQL, the gateway, the metering and
-    # the one-shot migration, not just the secret-holding gateway and
-    # metering the Ladas image's MAAS_TRUSTED_PROXY_CIDRS admitted — is
-    # trusted to speak the identity headers. The private network is the
-    # boundary: it belongs to this deployment's service account and the
-    # deployment attaches nothing else to it (keeping unrelated
-    # containers off the network is an operator responsibility), and the
-    # key-management API is reachable only there and on the host loopback
-    # (PublishPort=127.0.0.1:18086) — the gateway's 8443 is the sole
-    # externally exposed listener, so untrusted networks and public
-    # routes cannot reach it. Static addresses do not authenticate peers:
-    # compromising any peer container on pricetag-private can forge
-    # identity headers against enmaas-api without compromising the host
-    # service account; stronger service-to-service authentication is
-    # separate hardening work.
-    # Admin-group policy likewise moved off the MaaS: enmaas-api stores the
-    # X-MaaS-Group values pass-through (it only requires key creation to
-    # carry at least one group), and the metering — configured above with
-    # SUPERADMIN_USERS and the key-service headers — owns administrator
-    # authorization; maas-key's --admin-group default merely picks the
-    # group string that lands on the administrator key.
-    # DATABASE_URL can carry the external database credential, and
-    # enmaas-api reads it only from the environment (its published config
-    # has no *_FILE variant), so it lands in this env file — the same
-    # pattern the metering's own DATABASE_URL has always used. The
-    # recursive chown/chmod pass below gives the file 0640 root:praxis-svc,
-    # identical to the mode the previous image's maas-db-url secret file
-    # received on main: readable by root and by the service account whose
-    # user-manager reads EnvironmentFile (and which mounted that secret
-    # file before), and by no one else. The 0077 umask set at the top of
-    # main() means the file is born 0600 root:root inside a 0700 root:root
-    # tree — stricter than the final mode — and only widens to the service
-    # account in the same final pass that grants it the directory; the
-    # quadlet copy under /etc/containers/systemd/users never contains it.
-    # User=1001/UserNS=keep-id apply to the container process only:
-    # EnvironmentFile is read at start by the service account's manager
-    # and podman client (the group grant above is the only access the
-    # file ever needs), and the container-internal UID never opens host
-    # paths — with keep-id its host-side identity is the service account
-    # anyway.
-    env('maas.env', {'DATABASE_URL': maas_url, 'TENANT': 'models-as-a-service',
-                     'API_KEY_MAX_EXPIRATION_DAYS': '90', 'METRICS_ENABLED': 'false',
-                     'PORT': '8080'})
+    # The explicit EnMaaS profile skips Kubernetes clients and runs embedded
+    # schema migrations before serving. Private-network peers and host loopback
+    # remain privileged: identity headers are trusted, not mutually authenticated.
+    # MAAS_ADMIN_USERS must match Metering's administrative key-service identity;
+    # ordinary personal requests retain their owner's identity.
+    # The environment file is private root:service-group, like metering.env.
+    # Metrics are plaintext only inside the private container network; no host
+    # metrics port is published. Only the API has an SSH-management loopback port.
+    env('maas.env', {'DATABASE_URL': maas_url, 'TENANT_NAME': 'models-as-a-service',
+                     'MAAS_DEPLOYMENT_PROFILE': 'enmaas', 'MAAS_SUBSCRIPTION_MODE': 'standalone',
+                     'MAAS_ADMIN_USERS': 'admin', 'API_KEY_MAX_EXPIRATION_DAYS': '90',
+                     'ADDRESS': '0.0.0.0:8080', 'SECURE': 'false',
+                     'METRICS_SECURE': 'false', 'METRICS_PORT': '9000'})
     (args.directory / 'sample-users').write_text('yes\n' if args.sample_users else 'no\n')
     (args.directory / 'admin-directory').write_text(str(args.admin_directory) + '\n')
     (args.directory / 'management-secret').write_text(management_secret + '\n')

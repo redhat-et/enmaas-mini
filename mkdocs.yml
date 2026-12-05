@@ -93,6 +93,7 @@ nav:
   - Development:
       - Documentation site: docs/development/documentation-site.md
       - MaaS and PriceTag image publication: docs/development/pricetag-images.md
+      - Go MaaS API qualification: docs/development/maas-api.md
       - PriceTag gateway routing: docs/development/pricetag-routing.md
       - EnMaaS-opps image and configuration parity: docs/development/enmaas-opps-parity.md
       - Image to repository correlation: docs/development/image-repo-correlation.md
