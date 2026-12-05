@@ -25,7 +25,7 @@ METERING_COMMIT = 'ce9c6c51b8dff178637003945b517255c54fc853'
 # The metering source line is the standalone-management branch of
 # redhat-et/pricetag-metering; PR #149 merged, and main also carries the
 # pinned revision. The branch remains the reviewed integration line.
-SOURCE_METERING_COMMIT = 'e4ba826d5b1469d7f1167428792e498ffb4d92c7'
+SOURCE_METERING_COMMIT = '20fa70499a0b02e49d0d54abae99854c77760e7c'
 METERING_REPO = 'https://github.com/redhat-et/pricetag-metering.git'
 METERING_BRANCH = 'standalone-management'
 PRAXIS_IMAGE = 'quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc'

@@ -39,7 +39,7 @@ jobs:
       # Metering builds from the pinned revision of redhat-et/pricetag-metering;
       # main has carried it since PR #149 merged. MaaS is no longer built here:
       # the installer pins the published quay.io/redhat-et/enmaas-api image.
-      METERING_REVISION: e4ba826d5b1469d7f1167428792e498ffb4d92c7
+      METERING_REVISION: 20fa70499a0b02e49d0d54abae99854c77760e7c
       METERING_IMAGE: quay.io/redhat-et/secure-single-server-pricetag-metering
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

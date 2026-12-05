@@ -91,7 +91,7 @@ jobs:
           # image digests. redhat-et/pricetag-metering PR #149 merged; main
           # now carries the pinned revision, so the immutable SHA fetch no
           # longer depends on the PR branch staying alive.
-          metering=e4ba826d5b1469d7f1167428792e498ffb4d92c7
+          metering=20fa70499a0b02e49d0d54abae99854c77760e7c
           directory="$RUNNER_TEMP/metering"
           git init "$directory"
           # Fetch the immutable pinned commit from the canonical repository.
