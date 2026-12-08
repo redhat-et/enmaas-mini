@@ -814,6 +814,36 @@ class HarnessTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'redirected'):
             client.NoRedirect().redirect_request(None, None, 302, '', {}, 'https://other.test')
 
+    def test_opencode_uses_standalone_only_when_supported(self):
+        common_harness = sys.modules['harness']
+        supported = SimpleNamespace(
+            returncode=0,
+            stdout='Usage: opencode\n  --standalone   Run with a private server instead of the background service\n',
+            stderr='',
+        )
+        with patch.object(common_harness.subprocess, 'run', return_value=supported) as probe:
+            selected = self.preview('opencode')
+        self.assertEqual(selected['command'], ['opencode', '--standalone'])
+        self.assertEqual(probe.call_args.args[0], ['opencode', '--help'])
+        self.assertEqual(probe.call_args.kwargs['timeout'], 5)
+
+        for kwargs in (
+                {'return_value': SimpleNamespace(returncode=0, stdout='Usage: opencode 1.18.32\n', stderr='')},
+                {'return_value': SimpleNamespace(returncode=1, stdout='--standalone', stderr='')},
+                {'side_effect': FileNotFoundError('opencode')},
+                {'side_effect': subprocess.TimeoutExpired(['opencode', '--help'], 5)}):
+            with patch.object(common_harness.subprocess, 'run', **kwargs):
+                selected = self.preview('opencode')
+            self.assertEqual(selected['command'], ['opencode'])
+
+    def test_non_opencode_harnesses_do_not_probe_or_receive_standalone(self):
+        common_harness = sys.modules['harness']
+        for name in ('codex', 'claude-code'):
+            with patch.object(common_harness.subprocess, 'run') as probe:
+                selected = self.preview(name)
+            probe.assert_not_called()
+            self.assertNotIn('--standalone', selected['command'])
+
 
 if __name__ == '__main__':
     unittest.main()
