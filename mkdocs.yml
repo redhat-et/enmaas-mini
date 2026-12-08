@@ -87,6 +87,7 @@ nav:
       - EnMaaS-opps parity: docs/development/enmaas-opps-parity.md
       - Image to repository correlation: docs/development/image-repo-correlation.md
       - Image refresh automation: docs/development/image-refresh.md
+      - Bootc image deployment: bootc/VLLM.md
 
 extra_css:
   - assets/stylesheets/redhat.css

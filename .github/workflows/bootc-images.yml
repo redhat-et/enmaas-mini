@@ -42,7 +42,7 @@ jobs:
           BUILDS_ENABLED: ${{ vars.BOOTC_IMAGE_BUILDS_ENABLED }}
         run: |
           if [[ "$BUILDS_ENABLED" != true ]]; then
-            echo "Bootc image builds are disabled. Configure the protected environments and set BOOTC_IMAGE_BUILDS_ENABLED=true; see https://redhat-et.github.io/enmaas-docs/deploy/bootc/." >>"$GITHUB_STEP_SUMMARY"
+            echo "Bootc image builds are disabled. Configure the protected environments and set BOOTC_IMAGE_BUILDS_ENABLED=true; see bootc/README.md." >>"$GITHUB_STEP_SUMMARY"
           fi
       - name: Select changed image groups
         id: select
@@ -109,7 +109,7 @@ jobs:
           missing=0
           for name in RHEL_BOOTC_IMAGE REDHAT_REGISTRY_USERNAME REDHAT_REGISTRY_PASSWORD RHSM_ORG_ID RHSM_ACTIVATION_KEY; do
             if [[ -z "${!name}" ]]; then
-              echo "::error::Missing bootc build setting: ${name}. See https://redhat-et.github.io/enmaas-docs/deploy/bootc/."
+              echo "::error::Missing bootc build setting: ${name}. See bootc/README.md."
               missing=1
             fi
           done

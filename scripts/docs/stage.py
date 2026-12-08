@@ -9,11 +9,12 @@ paths. Preserving the paths keeps existing relative links valid on the site.
 The repository README is staged as the site home. It is also the published
 landing page, so the site does not maintain a second copy of the overview.
 
-This site publishes the Mini repository's operator and test runbooks only.
-User-facing deployment and usage guides (including the bootc image guides) are
-maintained and published from ``redhat-et/enmaas-docs``; only their GitHub and
-Pages URLs appear here. Internal documents listed in ``EXCLUDED_SOURCES`` stay
-in the repository but are never staged.
+This site publishes the Mini repository's operator and test runbooks, plus the
+bootc image guides that live next to their image sources. The user-facing
+deployment and usage guides are maintained and published from
+``redhat-et/enmaas-docs``; only their GitHub and Pages URLs appear here.
+Internal documents listed in ``EXCLUDED_SOURCES`` stay in the repository but
+are never staged.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ STAGE = ROOT / ".docs-build"
 SOURCES = (
     "README.md",
     "docs",
+    "bootc",
 )
 PUBLISHED_TESTING_DOCS = frozenset(
     ROOT / path
