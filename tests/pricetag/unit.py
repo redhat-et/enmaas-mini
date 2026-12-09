@@ -357,6 +357,19 @@ class PreparationTest(unittest.TestCase):
             self.assertIn({'unless': {'path_prefix': path}}, guard['conditions'])
         self.assertNotIn({'path_prefix': '/api/v1/admin/', 'cluster': 'dashboard'}, router['routes'])
 
+    def test_model_access_admin_api_uses_dashboard_authentication(self):
+        # The console's Model access, People & service identities and Over
+        # limit panels call the tenant model-access API under /api/v2. With the
+        # prefix allowed, metering answers roles, subjects, cost-centers,
+        # catalog and over-limit; without it the edge guard 404s the whole tab.
+        original, models = prepare.mock_inputs()
+        result = prepare.render(original, models)
+        edge = next(c for c in result['filter_chains'] if c['name'] == 'edge')
+        router = next(f for f in edge['filters'] if f['filter'] == 'router')
+        guard = next(f for f in edge['filters'] if f.get('body') == 'Route not available')
+        self.assertIn({'path_prefix': '/api/v2/tenants/', 'cluster': 'dashboard'}, router['routes'])
+        self.assertIn({'unless': {'path_prefix': '/api/v2/tenants/'}}, guard['conditions'])
+
     def test_postgres_bootstrap_is_idempotent_and_quotes_generated_passwords(self):
         sql = prepare.postgres_bootstrap("metering'pw", 'maas-pw')
         self.assertEqual(sql.count('\\gexec'), 4)

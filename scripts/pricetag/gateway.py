@@ -25,7 +25,8 @@ DASHBOARD = ['/', '/login', '/logout', '/dashboard', '/admin', '/manager', '/me'
              '/api/v1/admin/keys', '/api/v1/admin/dashboard-policies', '/api/v1/org/scope',
              '/api/v1/org/usage', '/api/v1/org/person', '/api/v1/org/charts']
 DASHBOARD_PREFIXES = ['/api/v1/management/', '/me/keys/', '/api/v1/me/keys/', '/api/v1/admin/partner-users/',
-                      '/api/v1/admin/pricing/reprice/', '/api/v1/admin/keys/', '/api/v1/admin/dashboard-policies/']
+                      '/api/v1/admin/pricing/reprice/', '/api/v1/admin/keys/', '/api/v1/admin/dashboard-policies/',
+                      '/api/v2/tenants/']
 
 
 def inference_guards(api):
