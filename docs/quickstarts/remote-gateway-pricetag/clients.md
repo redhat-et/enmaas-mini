@@ -53,7 +53,12 @@ directory = pathlib.Path(sys.argv[1]).resolve()
 launcher = directory / "opencode"
 command = ["env", "NODE_EXTRA_CA_CERTS=" + str(directory / "ca.pem"),
            "OPENCODE_CONFIG=" + str(directory / "opencode.json"), "opencode"]
-launcher.write_text("#!/bin/sh\nunset OPENCODE_CONFIG_CONTENT\nexec " + shlex.join(command) + " \"$@\"\n")
+pattern = r"(^|[[:space:]])--standalone([[:space:]]|,|=|$)"
+probe = ("if opencode --help 2>/dev/null | grep -Eq -- " + shlex.quote(pattern) + "; then\n"
+         "  set -- \"$@\" --standalone\n"
+         "fi\n")
+launcher.write_text("#!/bin/sh\nunset OPENCODE_CONFIG_CONTENT\n" + probe
+                    + "exec " + shlex.join(command) + " \"$@\"\n")
 launcher.chmod(0o700)
 print("\nRun this from any project directory, without exporting variables:\n")
 print(shlex.quote(str(launcher)))
@@ -72,9 +77,9 @@ referenced key file and restart OpenCode. Keep keys outside project repositories
 
 On OpenCode 2.x, launch with `--standalone`. Its background service keeps the
 provider configuration it started with, so a second launch with another user's
-key can still be billed to the first user. The bundled harnesses pass the flag
-automatically when the installed CLI advertises it; OpenCode 1.x has no such
-flag.
+key can still be billed to the first user. The generated launcher above adds the
+flag when the installed CLI advertises it, and the bundled harnesses pass it
+automatically; OpenCode 1.x has no such flag.
 
 </details>
 
@@ -197,12 +202,14 @@ Then, in this shell or a newly opened project shell:
 
 ```console
 cd /path/to/your/project
-opencode
+opencode --standalone        # OpenCode 2.x; omit on 1.x
 ```
 
 To switch users, change `options.apiKey` in both Praxis providers to the other
-user's `{file:/absolute/path/to/key}`, then restart. Refresh the global config
-when models change. Project settings can override global settings.
+user's `{file:/absolute/path/to/key}`, then restart with `--standalone` so the
+next launch does not attach to the previous key's background service. Refresh
+the global config when models change. Project settings can override global
+settings.
 
 [Config locations and precedence](https://opencode.ai/docs/config/#precedence-order) ·
 [Custom certificates](https://opencode.ai/docs/network/#custom-certificates)

@@ -1,14 +1,51 @@
 #!/usr/bin/env python3
 """Start a native harness through Praxis, using only a placeholder or caller JWT."""
 import argparse
+import functools
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 from urllib.parse import urlsplit
+
+# An option entry in `opencode --help`: indented flag followed by the padded
+# description column or a short alias. Prose mentions end after one space.
+_STANDALONE_FLAG = re.compile(r"^[ \t]{1,8}--standalone(?=\s{2,}|,|=|$)", re.MULTILINE)
+
+
+def _probe_environment():
+    """Drop only the settings and credentials that could change the probe."""
+    cleared = {"OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENAI_API_KEY",
+               "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "PRAXIS_PLACEHOLDER_KEY"}
+    return {key: value for key, value in os.environ.items() if key not in cleared}
+
+
+@functools.lru_cache(maxsize=1)
+def _opencode_standalone_support():
+    """Probe once per process; return the flag tuple the installed CLI lists."""
+    try:
+        completed = subprocess.run(["opencode", "--help"], capture_output=True, text=True,
+                                   timeout=15, env=_probe_environment())
+    except OSError as error:
+        print(f"harness: cannot run opencode --help ({error}); "
+              "launching without --standalone", file=sys.stderr)
+        return ()
+    except subprocess.SubprocessError as error:
+        print(f"harness: cannot probe opencode --help ({error}); "
+              "launching without --standalone", file=sys.stderr)
+        return ()
+    help_text = (completed.stdout or "") + (getattr(completed, "stderr", "") or "")
+    if completed.returncode != 0:
+        detail = (getattr(completed, "stderr", "") or "").strip()[:200]
+        print(f"harness: opencode --help exited {completed.returncode}"
+              f"{': ' + detail if detail else ''}; launching without --standalone",
+              file=sys.stderr)
+        return ()
+    return ("--standalone",) if _STANDALONE_FLAG.search(help_text) else ()
 
 
 def opencode_standalone():
@@ -17,16 +54,10 @@ def opencode_standalone():
     OpenCode 2.x attaches to a shared background service that retains the
     provider and key it started with, so a later launch with another user's
     key is still billed to the first user. --standalone gives the launch a
-    private server; OpenCode 1.x does not have the flag.
+    private server; OpenCode 1.x does not have the flag, and a failed probe
+    warns instead of silently reintroducing the shared service.
     """
-    try:
-        completed = subprocess.run(["opencode", "--help"], capture_output=True,
-                                   text=True, timeout=15)
-    except (OSError, subprocess.SubprocessError):
-        return []
-    help_text = (completed.stdout or "") + (getattr(completed, "stderr", "") or "")
-    return ["--standalone"] if completed.returncode == 0 and "--standalone" in help_text else []
-
+    return list(_opencode_standalone_support())
 
 
 def qwen_limits(model):
@@ -110,8 +141,11 @@ def configuration(name, provider, model, base, caller, *, prompt=None, messages_
                 "*": "deny", "read": "allow", "edit": "allow",
                 "bash": {"*": "deny", "python3 *": "allow"}})
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
-        command = ["opencode", *opencode_standalone(),
-                   *(["run", "--format", "json"] if prompt else [])]
+        flag = opencode_standalone()
+        # `run` has its own --standalone flag; keep the flag after the subcommand
+        # so the run path does not depend on top-level parsing.
+        command = (["opencode", "run", *flag, "--format", "json"] if prompt
+                   else ["opencode", *flag])
         if prompt and provider == "vllm":
             command += ["--thinking"]
     else:

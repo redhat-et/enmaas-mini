@@ -748,15 +748,68 @@ class HarnessTest(unittest.TestCase):
         self.assertIsNone(request.get_header('Authorization'))
         return json.loads(output.getvalue())
 
+    def standalone(self, **run):
+        # The probe is cached per process, so each case starts from a clean cache.
+        common_harness._opencode_standalone_support.cache_clear()
+        self.addCleanup(common_harness._opencode_standalone_support.cache_clear)
+        with patch.object(common_harness.subprocess, 'run', **run) as probe:
+            return common_harness.opencode_standalone(), probe
+
     def test_opencode_standalone_flag_only_when_supported(self):
-        supported = SimpleNamespace(returncode=0, stdout='  --standalone   Run with a private server\n')
+        supported = SimpleNamespace(
+            returncode=0,
+            stdout='FLAGS\n  --standalone            Run with a private server\n')
         legacy = SimpleNamespace(returncode=0, stdout='USAGE\n  opencode [flags] [<directory>]\n')
-        with patch.object(common_harness.subprocess, 'run', return_value=supported):
-            self.assertEqual(common_harness.opencode_standalone(), ['--standalone'])
-        with patch.object(common_harness.subprocess, 'run', return_value=legacy):
-            self.assertEqual(common_harness.opencode_standalone(), [])
-        with patch.object(common_harness.subprocess, 'run', side_effect=OSError('missing')):
-            self.assertEqual(common_harness.opencode_standalone(), [])
+        self.assertEqual(self.standalone(return_value=supported)[0], ['--standalone'])
+        self.assertEqual(self.standalone(return_value=legacy)[0], [])
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            self.assertEqual(self.standalone(side_effect=OSError('missing'))[0], [])
+        self.assertIn('cannot run opencode --help', stderr.getvalue())
+
+    def test_opencode_standalone_matches_the_whole_flag(self):
+        for help_text in ('  --standalone-port  bind a port\n',
+                          '  --no-standalone    share the server\n',
+                          '  --standalonex      typo\n',
+                          '--standalone            no indent\n',
+                          '    --standalone appears in prose\n'):
+            with self.subTest(help_text=help_text):
+                self.assertEqual(
+                    self.standalone(return_value=SimpleNamespace(returncode=0, stdout=help_text))[0],
+                    [])
+        for help_text in ('  --standalone,   Run privately\n', '  --standalone=1\n',
+                          '\t--standalone\t\tprivate server\n',
+                          '    --standalone            private server\n'):
+            with self.subTest(help_text=help_text):
+                self.assertEqual(
+                    self.standalone(return_value=SimpleNamespace(returncode=0, stdout=help_text))[0],
+                    ['--standalone'])
+
+    def test_opencode_standalone_warns_when_the_probe_fails(self):
+        broken = SimpleNamespace(returncode=1, stdout='', stderr='boom\n')
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            self.assertEqual(self.standalone(return_value=broken)[0], [])
+        self.assertIn('launching without --standalone', stderr.getvalue())
+        self.assertIn('boom', stderr.getvalue())
+
+    def test_opencode_probe_scrubs_settings_and_credentials(self):
+        supported = SimpleNamespace(returncode=0, stdout='  --standalone   private server\n')
+        with patch.dict(os.environ, {'OPENCODE_CONFIG_CONTENT': '{}',
+                                     'OPENCODE_CONFIG': '/tmp/x.json',
+                                     'OPENAI_API_KEY': 'sk-leak',
+                                     'OPENCODE_BIN': '/opt/opencode',
+                                     'PATH': '/usr/bin'}, clear=True):
+            _, probe = self.standalone(return_value=supported)
+        environment = probe.call_args.kwargs['env']
+        self.assertEqual(set(environment), {'PATH', 'OPENCODE_BIN'})
+
+    def test_opencode_standalone_probes_once_per_process(self):
+        supported = SimpleNamespace(returncode=0, stdout='  --standalone   private server\n')
+        _, probe = self.standalone(return_value=supported)
+        common_harness.opencode_standalone()
+        common_harness.opencode_standalone()
+        self.assertEqual(probe.call_count, 1)
 
     def test_opencode_launch_is_standalone(self):
         # OpenCode 2.x keeps the first launch's config in a shared background
@@ -765,6 +818,16 @@ class HarnessTest(unittest.TestCase):
         with patch.object(client, 'opencode_standalone', return_value=['--standalone']):
             selected = self.preview('opencode', catalog_rows=[self.model])
         self.assertEqual(selected['command'][:2], ['opencode', '--standalone'])
+
+    def test_opencode_prompt_keeps_standalone_after_run(self):
+        base = ('opencode', 'openai', 'gpt-5.4-mini', 'https://gateway.example', 'sk-oai-caller')
+        with patch.object(common_harness, 'opencode_standalone', return_value=['--standalone']):
+            command, _ = common_harness.configuration(*base, prompt='hello')
+        self.assertEqual(command[:5], ['opencode', 'run', '--standalone', '--format', 'json'])
+        self.assertEqual(command[-1], 'hello')
+        with patch.object(common_harness, 'opencode_standalone', return_value=[]):
+            command, _ = common_harness.configuration(*base, prompt='hello')
+        self.assertEqual(command[:4], ['opencode', 'run', '--format', 'json'])
 
     def test_unified_alias_uses_catalog_limits_for_every_harness(self):
         openai_model = {'id': 'openai/gpt-6-luna', 'praxis': {
