@@ -58,7 +58,7 @@ def main():
             assert code == 401, (route, code)
     print(f'PASS: {len(protected)} protected routes deny anonymous and spoofed identity access; inference requires keys')
     for route in ('/api/v1/events', '/api/v1/customers/test', '/api/v1/users',
-                  '/api/v1/admin/keys', '/internal/v1/api-keys/validate', '/v1/api-keys',
+                  '/internal/v1/api-keys/validate', '/v1/api-keys',
                   '/metrics', '/health', '/ready', '/routing', '/api/v1/admin/config'):
         for method in ('GET', 'POST'):
             code, _ = status(route, method, spoof)

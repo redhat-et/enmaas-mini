@@ -101,8 +101,9 @@ def main():
     check('ordinary user cannot list partner users', request(browser, '/api/v1/admin/partner-users')[0] == 403)
     check('ordinary user cannot edit safety net', request(browser, '/api/v1/admin/safety-net',
                                                           {'default_monthly_usd': 10000}, 'PUT')[0] == 403)
-    for path in ('/api/v1/admin/keys', '/routing', '/api/v1/users'):
+    for path in ('/routing', '/api/v1/users'):
         check('unconfigured or private route denied: ' + path, request(admin, path)[0] == 404)
+    check('admin key inventory available', request(admin, '/api/v1/admin/keys')[0] == 200)
     check('admin dashboard API available', request(admin, '/api/v1/dashboard/overview')[0] == 200)
     check('admin safety net available', request(admin, '/api/v1/admin/safety-net')[0] == 200)
 
