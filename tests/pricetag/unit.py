@@ -729,6 +729,11 @@ class HarnessTest(unittest.TestCase):
         self.model = {'id': 'vllm/qwen3.8-27b-int4', 'praxis': {
             'provider': 'vllm', 'upstream_model': 'qwen3.8-27b-int4',
             'context': 32768, 'output': 8192, 'apis': ['openai', 'anthropic']}}
+        probe_patch = patch.object(
+            sys.modules['harness'].subprocess, 'run',
+            return_value=SimpleNamespace(returncode=0, stdout='Usage: opencode\n', stderr=''))
+        probe_patch.start()
+        self.addCleanup(probe_patch.stop)
 
     def preview(self, name, *extra, catalog_rows=None):
         output = io.StringIO()
@@ -821,20 +826,53 @@ class HarnessTest(unittest.TestCase):
             stdout='Usage: opencode\n  --standalone   Run with a private server instead of the background service\n',
             stderr='',
         )
+        legacy = SimpleNamespace(returncode=0, stdout='Usage: opencode 1.18.32\n', stderr='')
         with patch.object(common_harness.subprocess, 'run', return_value=supported) as probe:
             selected = self.preview('opencode')
         self.assertEqual(selected['command'], ['opencode', '--standalone'])
         self.assertEqual(probe.call_args.args[0], ['opencode', '--help'])
         self.assertEqual(probe.call_args.kwargs['timeout'], 5)
 
+        with patch.object(common_harness.subprocess, 'run', return_value=legacy):
+            selected = self.preview('opencode')
+        self.assertEqual(selected['command'], ['opencode'])
+
+        def launch(probe_kwargs):
+            catalog = io.BytesIO(json.dumps({'data': [self.model]}).encode())
+            with patch.object(sys, 'argv', ['harness', 'opencode', '--url', 'https://localhost:8443',
+                    '--key-file', str(self.token), '--model', self.model['id']]), \
+                 patch.object(client.urllib.request, 'build_opener') as opener, \
+                 patch.object(client.Path, 'home', return_value=Path(self.directory.name)), \
+                 patch.object(common_harness.subprocess, 'run', **probe_kwargs), \
+                 patch.object(os, 'execvpe') as execute:
+                opener.return_value.open.return_value = catalog
+                try:
+                    client.main()
+                except SystemExit:
+                    execute.assert_not_called()
+                    raise
+                return execute
+
+        for probe_kwargs, expected in (({'return_value': supported}, ['opencode', '--standalone']),
+                                       ({'return_value': legacy}, ['opencode'])):
+            execute = launch(probe_kwargs)
+            self.assertEqual(execute.call_args.args[0], 'opencode')
+            self.assertEqual(execute.call_args.args[1], expected)
+
         for kwargs in (
-                {'return_value': SimpleNamespace(returncode=0, stdout='Usage: opencode 1.18.32\n', stderr='')},
                 {'return_value': SimpleNamespace(returncode=1, stdout='--standalone', stderr='')},
                 {'side_effect': FileNotFoundError('opencode')},
-                {'side_effect': subprocess.TimeoutExpired(['opencode', '--help'], 5)}):
-            with patch.object(common_harness.subprocess, 'run', **kwargs):
-                selected = self.preview('opencode')
-            self.assertEqual(selected['command'], ['opencode'])
+                {'side_effect': PermissionError('denied')},
+                {'side_effect': subprocess.TimeoutExpired(['opencode', '--help'], 5)},
+                {'side_effect': subprocess.SubprocessError('probe failed')}):
+            for call in (lambda: self.preview('opencode'), lambda: launch(kwargs)):
+                stderr = io.StringIO()
+                with patch.object(common_harness.subprocess, 'run', **kwargs), \
+                     contextlib.redirect_stderr(stderr), \
+                     self.assertRaises(SystemExit) as exited:
+                    call()
+                self.assertNotEqual(exited.exception.code, 0)
+                self.assertIn('opencode --help', stderr.getvalue())
 
     def test_non_opencode_harnesses_do_not_probe_or_receive_standalone(self):
         common_harness = sys.modules['harness']

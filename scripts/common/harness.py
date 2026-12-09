@@ -47,7 +47,7 @@ def write_codex_catalog(model, directory, limits=None):
 
 
 def opencode_supports_standalone():
-    """Return True when the installed opencode CLI advertises --standalone."""
+    """Return True/False when opencode --help succeeds, or None when the probe fails."""
     try:
         result = subprocess.run(
             ["opencode", "--help"],
@@ -57,9 +57,9 @@ def opencode_supports_standalone():
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        return False
+        return None
     if result.returncode != 0:
-        return False
+        return None
     output = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", (result.stdout or "") + (result.stderr or ""))
     return bool(re.search(r"(?:^|\s)--standalone(?:\s|,|=|$)", output))
 
@@ -110,6 +110,8 @@ def configuration(name, provider, model, base, caller, *, prompt=None, messages_
                 "*": "deny", "read": "allow", "edit": "allow",
                 "bash": {"*": "deny", "python3 *": "allow"}})
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
+        if opencode_standalone is None:
+            raise ValueError("unable to probe OpenCode CLI capabilities (`opencode --help` failed)")
         standalone = ["--standalone"] if opencode_standalone else []
         if prompt:
             command = ["opencode", "run", *standalone, "--format", "json"]
@@ -178,7 +180,11 @@ def main():
     try:
         catalog = (write_codex_catalog(model, Path.home() / ".cache/praxis-harness")
                    if args.harness == "codex" and args.provider == "vllm" else None)
-        opencode_standalone = args.harness == "opencode" and opencode_supports_standalone()
+        opencode_standalone = False
+        if args.harness == "opencode":
+            opencode_standalone = opencode_supports_standalone()
+            if opencode_standalone is None:
+                parser.error("unable to probe OpenCode CLI capabilities (`opencode --help` failed)")
         command, additions = configuration(args.harness, args.provider, model, base, caller, prompt=args.prompt,
                                            catalog_path=catalog, gateway_discovery=args.gateway_model_discovery,
                                            route_prefix=args.route_prefix, opencode_standalone=opencode_standalone)
