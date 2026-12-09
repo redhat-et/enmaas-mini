@@ -26,7 +26,7 @@ MAAS_COMMIT = 'b169f5a725c30edfb2aafaa289d3621ffaf27345'
 # redhat-et/pricetag-metering publishes quay.io/redhat-et/pricetag-metering
 # itself; this repository consumes that image and no longer builds or
 # publishes a metering image of its own.
-METERING_COMMIT = '20fa70499a0b02e49d0d54abae99854c77760e7c'
+METERING_COMMIT = '2157fba166947ebbb786a01060a222b8dab554e1'
 # The retired Ladas-fork published build: no OIDC handler and no
 # MAAS_API_CA_FILE support. Retained only to reject explicit selection.
 LEGACY_METERING_COMMIT = 'ce9c6c51b8dff178637003945b517255c54fc853'
@@ -70,7 +70,7 @@ PRAXIS_REVISION = '548f61ccef002f275056982d5104dc161e886210'
 # stale label behind (build-metering derives its standalone default the same way).
 METERING_IMAGE = 'localhost/pricetag-metering:standalone-' + SOURCE_METERING_COMMIT[:7]
 PUBLISHED_MAAS_IMAGE = 'quay.io/redhat-et/enmaas-api@sha256:cadfb155250de3db167888f82eb532122aa7b4e0ad55f9c22a849b61eb295878'
-PUBLISHED_METERING_IMAGE = 'quay.io/redhat-et/pricetag-metering@sha256:2b158902213be0350049643d228fe7ca22ad54a9fe85b4aa306b48f642d0dce0'
+PUBLISHED_METERING_IMAGE = 'quay.io/redhat-et/pricetag-metering@sha256:e3984676f7596a75d25dad4b1c1514d9836ae9017920007e0b9fdea01765457e'
 CACHE = Path('/var/cache/pricetag-installer')
 DEPLOY = Path('/etc/praxis-pricetag')
 ADMIN = Path('/root/pricetag-admin')
