@@ -6,8 +6,27 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 from urllib.parse import urlsplit
+
+
+def opencode_standalone():
+    """Keep each OpenCode 2.x launch on its own server and configuration.
+
+    OpenCode 2.x attaches to a shared background service that retains the
+    provider and key it started with, so a later launch with another user's
+    key is still billed to the first user. --standalone gives the launch a
+    private server; OpenCode 1.x does not have the flag.
+    """
+    try:
+        completed = subprocess.run(["opencode", "--help"], capture_output=True,
+                                   text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    help_text = (completed.stdout or "") + (getattr(completed, "stderr", "") or "")
+    return ["--standalone"] if completed.returncode == 0 and "--standalone" in help_text else []
+
 
 
 def qwen_limits(model):
@@ -91,7 +110,8 @@ def configuration(name, provider, model, base, caller, *, prompt=None, messages_
                 "*": "deny", "read": "allow", "edit": "allow",
                 "bash": {"*": "deny", "python3 *": "allow"}})
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
-        command = ["opencode", *(["run", "--format", "json"] if prompt else [])]
+        command = ["opencode", *opencode_standalone(),
+                   *(["run", "--format", "json"] if prompt else [])]
         if prompt and provider == "vllm":
             command += ["--thinking"]
     else:

@@ -15,6 +15,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts/common'))
+import harness as common_harness
 loader = importlib.machinery.SourceFileLoader('pricetag_harness', str(ROOT / 'scripts/pricetag/harness'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 client = importlib.util.module_from_spec(spec)
@@ -745,6 +747,24 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(request.full_url, 'https://localhost:8443/v1/models')
         self.assertIsNone(request.get_header('Authorization'))
         return json.loads(output.getvalue())
+
+    def test_opencode_standalone_flag_only_when_supported(self):
+        supported = SimpleNamespace(returncode=0, stdout='  --standalone   Run with a private server\n')
+        legacy = SimpleNamespace(returncode=0, stdout='USAGE\n  opencode [flags] [<directory>]\n')
+        with patch.object(common_harness.subprocess, 'run', return_value=supported):
+            self.assertEqual(common_harness.opencode_standalone(), ['--standalone'])
+        with patch.object(common_harness.subprocess, 'run', return_value=legacy):
+            self.assertEqual(common_harness.opencode_standalone(), [])
+        with patch.object(common_harness.subprocess, 'run', side_effect=OSError('missing')):
+            self.assertEqual(common_harness.opencode_standalone(), [])
+
+    def test_opencode_launch_is_standalone(self):
+        # OpenCode 2.x keeps the first launch's config in a shared background
+        # service, so a second key on the same workstation is billed to the
+        # first user unless the launch gets its own server.
+        with patch.object(client, 'opencode_standalone', return_value=['--standalone']):
+            selected = self.preview('opencode', catalog_rows=[self.model])
+        self.assertEqual(selected['command'][:2], ['opencode', '--standalone'])
 
     def test_unified_alias_uses_catalog_limits_for_every_harness(self):
         openai_model = {'id': 'openai/gpt-6-luna', 'praxis': {

@@ -70,6 +70,12 @@ It loads the saved config and CA without exports. Regenerate after model changes
 To switch users, regenerate with another `KEY_FILE`; after rotation, replace the
 referenced key file and restart OpenCode. Keep keys outside project repositories.
 
+On OpenCode 2.x, launch with `--standalone`. Its background service keeps the
+provider configuration it started with, so a second launch with another user's
+key can still be billed to the first user. The bundled harnesses pass the flag
+automatically when the installed CLI advertises it; OpenCode 1.x has no such
+flag.
+
 </details>
 
 <details markdown="1">
