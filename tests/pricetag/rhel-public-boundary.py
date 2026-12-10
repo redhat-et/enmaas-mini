@@ -44,11 +44,11 @@ def main():
 
     # Login/welcome and logout confirmation are deliberately public navigation.
     navigation = {'/', '/login', '/welcome', '/logout', '/me'}
-    protected = [p for p in gateway.DASHBOARD if p not in navigation]
+    protected = [p for p in [*gateway.DASHBOARD, *gateway.DASHBOARD_GET] if p not in navigation]
     protected += ['/api/v1/management/' + p for p in
                   ('users', 'budgets', 'prices', 'policy', 'keys')]
     protected += ['/me/keys/test-id', '/api/v1/me/keys/test-id', '/api/v1/admin/partner-users/test-id',
-                  '/api/v1/admin/pricing/reprice/test-id', '/api/v1/admin/keys',
+                  '/api/v1/admin/pricing/reprice/test-id',
                   '/api/v2/tenants/default/model-access/roles']
     for headers in ({}, spoof):
         for route in protected:
