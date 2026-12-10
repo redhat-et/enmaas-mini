@@ -105,6 +105,7 @@ def main():
           request(browser, '/api/v2/tenants/default/model-access/roles')[0] == 403)
     check('ordinary user cannot read dashboard policies',
           request(browser, '/api/v1/admin/dashboard-policies')[0] == 403)
+
     def key_ids(path):
         status, data = request(browser, path)
         rows = data.get('data') if isinstance(data, dict) else None
