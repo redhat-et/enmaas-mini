@@ -107,7 +107,8 @@ def main():
           request(browser, '/api/v1/admin/dashboard-policies')[0] == 403)
     def key_ids(path):
         status, data = request(browser, path)
-        return status, {key.get('id') for key in ((data or {}).get('data') or [])}
+        rows = data.get('data') if isinstance(data, dict) else None
+        return status, {key.get('id') for key in (rows or [])}
     own_status, own_ids = key_ids('/api/v1/admin/keys?username=' + subject)
     admin_status, admin_ids = key_ids('/api/v1/admin/keys?username=admin')
     check('ordinary key listing ignores another username',
