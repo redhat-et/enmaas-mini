@@ -22,9 +22,10 @@ Sharing an issuer does not synchronize PriceTag roles and observability groups.
 
 1. Prepare RHEL and copy the reviewed checkout using the [quickstart](README.md).
 2. Prepare the protected issuer and certificate inputs from
-   [external authentication](external-auth.md). Use its explicit compatible
-   metering source revision; the default published image is not assumed to
-   support this OIDC flow.
+   [external authentication](external-auth.md). Use the published application pins
+   and verified private MaaS TLS. The
+   three-host testing path uses these same images; OIDC must be runtime-qualified
+   with the selected issuer.
 3. Run the gateway installer with those inputs. Use hidden provider prompts, or
    [headless mode](headless.md) with private key files. Configure real providers
    using [provider management](providers.md).
@@ -59,3 +60,6 @@ behavior. Local checks do not establish separate-host RHEL or unrestricted
 public-access readiness. The coordinator records that acceptance remains open. Use the
 [deployment security checklist](../../testing/external-services/security-acceptance.md),
 including the separate administrator-MFA gap.
+
+The testing coordinator reports image limitations explicitly; see
+[upstream-image qualification](../../testing/external-services/upstream-profile.md).

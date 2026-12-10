@@ -24,7 +24,7 @@ def configuration(address,host_id="gateway"):
             'prometheus':{'config':{'scrape_configs':[
                 {'job_name':name,'scrape_interval':'15s','scrape_timeout':'5s','sample_limit':10000,
                  'static_configs':[{'targets':[target],'labels':{'host':host_id}}]}
-                for name,target in [('praxis','127.0.0.1:9901'),('pricetag-metering','pricetag-metering:9902')]]}}},
+                for name,target in [('praxis','127.0.0.1:9902'),('pricetag-metering','pricetag-metering:9902')]]}}},
         'processors':{
             'memory_limiter':{'check_interval':'1s','limit_mib':192,'spike_limit_mib':32},
             'transform':observation.privacy_transform(classify=True),
@@ -45,7 +45,10 @@ def configuration(address,host_id="gateway"):
             'include_file_path':False,'include_file_name':False,
             'max_log_size':'64KiB','storage':'file_storage/logs',
             'resource':{'service.name':name},
-            'operators':[{'type':'container','id':'container-parser'}]}
+            # Podman paths are not Kubernetes pod paths. Preserve the explicit
+            # service identity without requiring/exporting log.file.path.
+            'operators':[{'type':'container','id':'container-parser',
+                          'add_metadata_from_filepath':False}]}
     config['extensions']={'file_storage/logs':{'directory':'/positions'}}
     config['service']['extensions']=['file_storage/logs']
     config['service']['pipelines']['logs']={
@@ -135,9 +138,11 @@ WantedBy=timers.target
     for name in ('pricetag-gateway','pricetag-metering','pricetag-maas'):
         lab.write(root,name+'-logs.conf',
             '[Container]\nLogDriver=k8s-file\nLogOpt=path=%h/.local/share/enmaas-telemetry-logs/'+name+'.log\nLogOpt=max-size=10mb\n')
-    # Exporter environment survives provider config regeneration. Installation
-    # must add this drop-in, then restart the gateway and relay together.
-    lab.write(root,'gateway-telemetry.conf','[Unit]\nWants=lab-gateway-telemetry.service\n[Container]\nEnvironment=OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317\nEnvironment=OTEL_SERVICE_NAME=enmaas-gateway\n')
+    # Keep lifecycle ordering without advertising trace export that the pinned
+    # upstream image does not compile. The collector receiver remains private
+    # for a future qualified upstream exporter.
+    lab.write(root,'gateway-telemetry.conf','[Unit]\nWants=lab-gateway-telemetry.service\n')
+
 
 
 def main():

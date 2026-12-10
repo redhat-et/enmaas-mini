@@ -3,6 +3,7 @@
 import importlib.util
 from pathlib import Path
 import tempfile
+import shlex
 import unittest
 import yaml
 
@@ -10,6 +11,20 @@ spec=importlib.util.spec_from_file_location('agent',(Path(__file__).resolve().pa
 agent=importlib.util.module_from_spec(spec);spec.loader.exec_module(agent)
 
 class Agent(unittest.TestCase):
+    def test_validation_has_bounded_storage_without_network_or_persistent_mounts(self):
+        script=(Path(__file__).resolve().parents[1]/'install-telemetry-agent').read_text()
+        command=script.split('as_service podman run ',1)[1].split('>/dev/null',1)[0]
+        args=shlex.split(command.replace('\\\n',' '))
+        self.assertIn('--read-only',args)
+        self.assertEqual(args[args.index('--network')+1],'none')
+        self.assertEqual(args[args.index('--cap-drop')+1],'all')
+        self.assertEqual(args[args.index('--security-opt')+1],'no-new-privileges')
+        self.assertNotIn('--volume',args)
+        self.assertNotIn('-v',args)
+        self.assertEqual(args[args.index('--tmpfs')+1],
+                         '/positions:rw,noexec,nosuid,nodev,size=1m,mode=0755')
+        self.assertIn('validate',args)
+
     def test_unique_host_alias_propagates_to_scrapes_and_host_sampler(self):
         for alias in ('gateway-1','gateway-2'):
             with tempfile.TemporaryDirectory() as d:
@@ -35,7 +50,7 @@ class Agent(unittest.TestCase):
             self.assertIn(chr(34)+label+chr(34),statements)
         jobs=config['receivers']['prometheus']['config']['scrape_configs']
         self.assertEqual([j['static_configs'][0]['targets'] for j in jobs],
-                         [['127.0.0.1:9901'],['pricetag-metering:9902']])
+                         [['127.0.0.1:9902'],['pricetag-metering:9902']])
 
     def test_log_access_and_size_are_explicitly_bounded(self):
         config=agent.configuration('10.0.0.20')
@@ -46,6 +61,7 @@ class Agent(unittest.TestCase):
             self.assertEqual(settings['max_log_size'],'64KiB')
             self.assertEqual(settings['start_at'],'end')
             self.assertFalse(settings['include_file_path'])
+            self.assertIs(settings['operators'][0]['add_metadata_from_filepath'],False)
             self.assertNotIn('*',settings['include'][0])
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);agent.configure(root,'10.0.0.20')
@@ -71,6 +87,8 @@ class Agent(unittest.TestCase):
             self.assertIn('User=0:0',unit)
             self.assertNotIn('/var/log/journal',unit)
             self.assertNotIn('privileged',unit.lower())
+            dropin=(root/'gateway-telemetry.conf').read_text()
+            self.assertNotIn('OTEL_EXPORTER_OTLP_ENDPOINT',dropin)
             sampler=(root/'systemd/enmaas-host-metrics.service').read_text()
             self.assertIn('User=praxis-svc',sampler)
             self.assertIn('LoadCredential=client.key:',sampler)

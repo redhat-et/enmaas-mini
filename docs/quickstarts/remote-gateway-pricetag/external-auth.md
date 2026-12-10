@@ -6,11 +6,12 @@ install an identity provider or request certificates.
 
 ## Browser sign-in with OIDC
 
-The default published PriceTag image predates OIDC support and is rejected when
-`--oidc-config` is supplied. Use a reviewed compatible source revision; the
-local integration deployment exercised
-[2281e1a](https://github.com/Ladas/pricetag-metering/commit/2281e1a84bfc3b998e7db36bc01bae88130bfcdd).
-Other revisions need their own login, authorization and logout checks.
+The current published PriceTag revision includes an OIDC handler and requires
+verified HTTPS for private MaaS access. Use the primary installer's pinned images
+and supply a private MaaS TLS bundle as described in the
+[RHEL installation guide](https://redhat-et.github.io/enmaas-docs/deploy/rhel/).
+The earlier fork-based local test is historical evidence; complete browser login,
+logout and role-boundary checks on the installed upstream-image profile.
 
 1. Register a confidential client with your HTTPS OIDC issuer. Allow exactly
    `https://GATEWAY_HOST:8443/oauth/callback` as its redirect URI and
@@ -39,12 +40,12 @@ Other revisions need their own login, authorization and logout checks.
    options and credentials:
 
    ```console
-   --image-mode source \
-   --metering-revision 2281e1a84bfc3b998e7db36bc01bae88130bfcdd \
+   --image-mode published \
+   --maas-tls-bundle /root/maas-tls \
    --oidc-config /root/gateway-oidc.json
    ```
 
-The tested PriceTag revision expects the immutable issuer UUID in the `rhatUUID`
+The selected PriceTag revision expects the immutable issuer UUID in the `rhatUUID`
 claim, with the profile/email claims it consumes. The test Keycloak realm maps its
 internal user ID to `rhatUUID`; configure the equivalent mapping for another
 issuer. Email or a display name is not an identity substitute. Provision that
@@ -58,7 +59,7 @@ keys. SSO does not grant an administrator role or create an inference key.
 
 ## Register an issuer identity
 
-The tested partner-API contract uses an **immutable issuer UUID**, not a display
+The partner-API contract uses an **immutable issuer UUID**, not a display
 name. As an administrator, verify the UUID in your issuer before provisioning it.
 Prepare a root-owned mode-0600 JSON profile with this shape:
 
@@ -103,7 +104,7 @@ renewal is not automated by this option.
 
 ## Verify before enabling access
 
-- Bring the issuer up before starting PriceTag. The tested revision can start
+- Bring the issuer up before starting PriceTag. The selected revision can start
   without OIDC if initial issuer discovery fails; gateway HTTPS readiness alone
   does not qualify SSO. Check `/oauth/login` and complete a browser login/logout.
 - Confirm an ordinary user cannot open administration pages and sees only their

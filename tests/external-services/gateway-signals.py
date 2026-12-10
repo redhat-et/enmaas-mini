@@ -47,6 +47,8 @@ def relay_configuration(service):
     scrapes=config['receivers']['prometheus']['config']['scrape_configs']
     for scrape in scrapes:
         target=scrape['static_configs'][0]
+        # This local fixture still pins the legacy experimental image.
+        if scrape['job_name']=='praxis':target['targets']=['127.0.0.1:9901']
         if scrape['job_name']=='pricetag-metering':target['targets']=['127.0.0.1:9908']
         target.setdefault('labels',{})['replica']=service
     config['service']['telemetry']={'metrics':{'level':'none'}}

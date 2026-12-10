@@ -7,6 +7,9 @@ services. This guide installs telemetry transport and the
 [operational dashboards and alerts](monitoring.md). Benchmark scenarios are
 separate; available panels do not imply that every source is connected.
 
+Review the [dedicated RHEL host defaults](three-host-install.md#check-dedicated-rhel-host-defaults)
+before installation; the firewall audit intentionally rejects the default Cockpit allowance.
+
 ## Network and trust
 
 | Connection | Boundary |
