@@ -342,19 +342,28 @@ class PreparationTest(unittest.TestCase):
         # The metering admin console reaches these two tabs through the
         # dashboard chain: /admin/keys renders "User keys" and
         # /admin/dashboard-policies renders the country/legacy restrictions.
-        # Both are served by the pinned metering image, so the edge allowlist
-        # must not answer them with its own "Route not available".
+        # The console only lists keys; personal create and revoke use
+        # /api/v1/me/keys, so the admin inventory is GET-only. Both are served
+        # by the pinned metering image, so the edge allowlist must not answer
+        # them with its own "Route not available".
         original, models = prepare.mock_inputs()
         result = prepare.render(original, models)
         edge = next(c for c in result['filter_chains'] if c['name'] == 'edge')
         router = next(f for f in edge['filters'] if f['filter'] == 'router')
         guard = next(f for f in edge['filters'] if f.get('body') == 'Route not available')
-        for path in ('/api/v1/admin/keys', '/api/v1/admin/dashboard-policies'):
-            self.assertIn({'path': path, 'cluster': 'dashboard'}, router['routes'])
-            self.assertIn({'unless': {'path': path}}, guard['conditions'])
-        for path in ('/api/v1/admin/keys/', '/api/v1/admin/dashboard-policies/'):
-            self.assertIn({'path_prefix': path, 'cluster': 'dashboard'}, router['routes'])
-            self.assertIn({'unless': {'path_prefix': path}}, guard['conditions'])
+        self.assertIn({'path': '/api/v1/admin/keys', 'cluster': 'dashboard'}, router['routes'])
+        self.assertIn({'unless': {'path': '/api/v1/admin/keys', 'methods': ['GET']}},
+                      guard['conditions'])
+        self.assertIn({'path': '/api/v1/admin/dashboard-policies', 'cluster': 'dashboard'},
+                      router['routes'])
+        self.assertIn({'unless': {'path': '/api/v1/admin/dashboard-policies'}},
+                      guard['conditions'])
+        self.assertIn({'path_prefix': '/api/v1/admin/dashboard-policies/', 'cluster': 'dashboard'},
+                      router['routes'])
+        self.assertIn({'unless': {'path_prefix': '/api/v1/admin/dashboard-policies/'}},
+                      guard['conditions'])
+        self.assertNotIn({'path_prefix': '/api/v1/admin/keys/', 'cluster': 'dashboard'},
+                         router['routes'])
         self.assertNotIn({'path_prefix': '/api/v1/admin/', 'cluster': 'dashboard'}, router['routes'])
 
     def test_model_access_admin_api_uses_dashboard_authentication(self):

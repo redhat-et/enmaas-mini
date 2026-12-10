@@ -101,6 +101,17 @@ def main():
     check('ordinary user cannot list partner users', request(browser, '/api/v1/admin/partner-users')[0] == 403)
     check('ordinary user cannot edit safety net', request(browser, '/api/v1/admin/safety-net',
                                                           {'default_monthly_usd': 10000}, 'PUT')[0] == 403)
+    check('ordinary user cannot read model-access roles',
+          request(browser, '/api/v2/tenants/default/model-access/roles')[0] == 403)
+    check('ordinary user cannot read dashboard policies',
+          request(browser, '/api/v1/admin/dashboard-policies')[0] == 403)
+    def key_ids(path):
+        status, data = request(browser, path)
+        return status, {key.get('id') for key in ((data or {}).get('data') or [])}
+    own_status, own_ids = key_ids('/api/v1/admin/keys?username=' + subject)
+    admin_status, admin_ids = key_ids('/api/v1/admin/keys?username=admin')
+    check('ordinary key listing ignores another username',
+          own_status == 200 and admin_status == 200 and own_ids == admin_ids)
     for path in ('/routing', '/api/v1/users'):
         check('unconfigured or private route denied: ' + path, request(admin, path)[0] == 404)
     check('admin key inventory available', request(admin, '/api/v1/admin/keys')[0] == 200)
