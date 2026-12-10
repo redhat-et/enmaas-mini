@@ -338,6 +338,47 @@ class PreparationTest(unittest.TestCase):
         self.assertIn({'path_prefix': '/api/v1/admin/pricing/reprice/', 'cluster': 'dashboard'}, router['routes'])
         self.assertNotIn({'path_prefix': '/api/v1/admin/', 'cluster': 'dashboard'}, router['routes'])
 
+    def test_admin_console_key_and_policy_routes_use_dashboard_authentication(self):
+        # The metering admin console reaches these two tabs through the
+        # dashboard chain: /admin/keys renders "User keys" and
+        # /admin/dashboard-policies renders the country/legacy restrictions.
+        # The console only lists keys; personal create and revoke use
+        # /api/v1/me/keys, so the admin inventory is GET-only. Both are served
+        # by the pinned metering image, so the edge allowlist must not answer
+        # them with its own "Route not available".
+        original, models = prepare.mock_inputs()
+        result = prepare.render(original, models)
+        edge = next(c for c in result['filter_chains'] if c['name'] == 'edge')
+        router = next(f for f in edge['filters'] if f['filter'] == 'router')
+        guard = next(f for f in edge['filters'] if f.get('body') == 'Route not available')
+        self.assertIn({'path': '/api/v1/admin/keys', 'cluster': 'dashboard'}, router['routes'])
+        self.assertIn({'unless': {'path': '/api/v1/admin/keys', 'methods': ['GET']}},
+                      guard['conditions'])
+        self.assertIn({'path': '/api/v1/admin/dashboard-policies', 'cluster': 'dashboard'},
+                      router['routes'])
+        self.assertIn({'unless': {'path': '/api/v1/admin/dashboard-policies'}},
+                      guard['conditions'])
+        self.assertIn({'path_prefix': '/api/v1/admin/dashboard-policies/', 'cluster': 'dashboard'},
+                      router['routes'])
+        self.assertIn({'unless': {'path_prefix': '/api/v1/admin/dashboard-policies/'}},
+                      guard['conditions'])
+        self.assertNotIn({'path_prefix': '/api/v1/admin/keys/', 'cluster': 'dashboard'},
+                         router['routes'])
+        self.assertNotIn({'path_prefix': '/api/v1/admin/', 'cluster': 'dashboard'}, router['routes'])
+
+    def test_model_access_admin_api_uses_dashboard_authentication(self):
+        # The console's Model access, People & service identities and Over
+        # limit panels call the tenant model-access API under /api/v2. With the
+        # prefix allowed, metering answers roles, subjects, cost-centers,
+        # catalog and over-limit; without it the edge guard 404s the whole tab.
+        original, models = prepare.mock_inputs()
+        result = prepare.render(original, models)
+        edge = next(c for c in result['filter_chains'] if c['name'] == 'edge')
+        router = next(f for f in edge['filters'] if f['filter'] == 'router')
+        guard = next(f for f in edge['filters'] if f.get('body') == 'Route not available')
+        self.assertIn({'path_prefix': '/api/v2/tenants/', 'cluster': 'dashboard'}, router['routes'])
+        self.assertIn({'unless': {'path_prefix': '/api/v2/tenants/'}}, guard['conditions'])
+
     def test_postgres_bootstrap_is_idempotent_and_quotes_generated_passwords(self):
         sql = prepare.postgres_bootstrap("metering'pw", 'maas-pw')
         self.assertEqual(sql.count('\\gexec'), 4)
