@@ -106,6 +106,8 @@ def main():
     check('ordinary user cannot read dashboard policies',
           request(browser, '/api/v1/admin/dashboard-policies')[0] == 403)
 
+    # Standalone inventory is empty until #111; this only proves the handler
+    # pins a non-admin to their own username, not that keys are listed.
     def key_ids(path):
         status, data = request(browser, path)
         rows = data.get('data') if isinstance(data, dict) else None
