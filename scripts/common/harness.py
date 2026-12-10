@@ -24,9 +24,8 @@ def _probe_environment():
     return {key: value for key, value in os.environ.items() if key not in cleared}
 
 
-@functools.lru_cache(maxsize=1)
-def _opencode_standalone_support():
-    """Probe once per process; return the flag tuple the installed CLI lists.
+def _probe_opencode(probe=None):
+    """Return the flag tuple listed by the CLI in the executor's context.
 
     A failed probe stops the launch: without confirming whether this CLI keeps
     a shared background service, launching would risk charging a later user's
@@ -34,8 +33,11 @@ def _opencode_standalone_support():
     the legacy launch.
     """
     try:
-        completed = subprocess.run(["opencode", "--help"], capture_output=True, text=True,
-                                   timeout=15, env=_probe_environment())
+        if probe is None:
+            completed = subprocess.run(["opencode", "--help"], capture_output=True, text=True,
+                                       timeout=15, env=_probe_environment())
+        else:
+            completed = probe("opencode", "--help", timeout=15)
     except (OSError, subprocess.SubprocessError) as error:
         raise ValueError(f"cannot probe opencode --help ({error}); "
                          "not launching without confirming the server mode") from error
@@ -48,7 +50,13 @@ def _opencode_standalone_support():
     return ("--standalone",) if _STANDALONE_FLAG.search(help_text) else ()
 
 
-def opencode_standalone(*, preview=False):
+@functools.lru_cache(maxsize=1)
+def _opencode_standalone_support():
+    """Cache capability detection only for the current process's environment."""
+    return _probe_opencode()
+
+
+def opencode_standalone(*, preview=False, probe=None):
     """Keep each OpenCode 2.x launch on its own server and configuration.
 
     OpenCode 2.x attaches to a shared background service that retains the
@@ -57,9 +65,11 @@ def opencode_standalone(*, preview=False):
     private server; OpenCode 1.x does not have the flag, and a failed probe
     stops the launch instead of silently reintroducing the shared service.
     Previews may continue with a warning when capability detection fails.
+    A supplied probe executor provides the target user's clean environment;
+    its result is not cached across execution users.
     """
     try:
-        return list(_opencode_standalone_support())
+        return list(_opencode_standalone_support() if probe is None else _probe_opencode(probe))
     except ValueError as error:
         if not preview:
             raise
@@ -104,7 +114,7 @@ def write_codex_catalog(model, directory, limits=None):
 
 def configuration(name, provider, model, base, caller, *, prompt=None, messages_base=None,
                   catalog_path=None, gateway_discovery=False, route_prefix="", unified=False,
-                  model_limits=None, upstream_model=None, preview=False):
+                  model_limits=None, upstream_model=None, preview=False, opencode_probe=None):
     if route_prefix and (provider == "vllm" or not re.fullmatch(r"/providers/[a-z][a-z0-9-]{0,31}", route_prefix)):
         raise ValueError("route prefix requires a custom /providers/NAME route and an OpenAI or Anthropic API")
     name = "claude" if name == "claude-code" else name
@@ -148,7 +158,7 @@ def configuration(name, provider, model, base, caller, *, prompt=None, messages_
                 "*": "deny", "read": "allow", "edit": "allow",
                 "bash": {"*": "deny", "python3 *": "allow"}})
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
-        flag = opencode_standalone(preview=preview)
+        flag = opencode_standalone(preview=preview, probe=opencode_probe)
         # `run` has its own --standalone flag; keep the flag after the subcommand
         # so the run path does not depend on top-level parsing.
         command = (["opencode", "run", *flag, "--format", "json"] if prompt

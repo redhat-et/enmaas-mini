@@ -19,6 +19,7 @@ import harness_provider as harness
 import host
 from integration import ran_tests
 import integration
+import harness as native_harness
 
 
 class EvidenceTest(unittest.TestCase):
@@ -227,6 +228,62 @@ class RealAnswerTest(unittest.TestCase):
 
 
 class HarnessTest(unittest.TestCase):
+    def test_opencode_detection_uses_execution_users_path_not_admin_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / '.local/bin/opencode'
+            binary.parent.mkdir(parents=True)
+
+            def execute_user(command, **kwargs):
+                self.assertEqual(command[1:5],
+                                 ['-u', integration.USER, '--preserve-environment', '--'])
+                self.assertEqual(kwargs['timeout'], 15)
+                self.assertEqual(kwargs['env']['PATH'],
+                                 directory + '/.local/bin:/usr/local/bin:/usr/bin:/bin')
+                self.assertNotIn('OPENCODE_CONFIG_CONTENT', kwargs['env'])
+                self.assertNotIn('OPENAI_API_KEY', kwargs['env'])
+                return subprocess.run(command[5:], capture_output=True, text=True, **kwargs)
+
+            with patch.dict(os.environ, {'PATH': '/administrator/no-opencode',
+                                         'OPENCODE_CONFIG_CONTENT': 'private-config',
+                                         'OPENAI_API_KEY': 'private-key'}), \
+                 patch.object(integration.pwd, 'getpwnam', return_value=Namespace(pw_dir=directory)), \
+                 patch.object(integration, 'run_captured', side_effect=execute_user), \
+                 patch.object(native_harness, '_opencode_standalone_support',
+                              return_value=('--standalone',)) as administrator_probe:
+                for help_text, supported in (('  --standalone    private server', True),
+                                              ('USAGE: opencode [flags]', False)):
+                    with self.subTest(help_text=help_text):
+                        binary.write_text('#!/bin/sh\nprintf "%s\\n" "' + help_text + '"\n')
+                        binary.chmod(0o700)
+                        command, _ = integration.configuration(
+                            'opencode', 'openai', 'model', 'http://127.0.0.1:8080', 'caller',
+                            prompt='hello')
+                        self.assertEqual(command[:2], ['opencode', 'run'])
+                        self.assertEqual('--standalone' in command, supported)
+                administrator_probe.assert_not_called()
+
+    def test_execution_user_probe_failures_refuse_command_construction(self):
+        for failure in (subprocess.CompletedProcess(['opencode', '--help'], 1, '', 'boom'),
+                        OSError('missing'), subprocess.TimeoutExpired('opencode', 15)):
+            with self.subTest(failure=failure):
+                options = ({'side_effect': failure} if isinstance(failure, Exception)
+                           else {'return_value': failure})
+                with patch.object(integration, 'user_command', **options) as execute, \
+                     patch.object(native_harness, '_opencode_standalone_support',
+                                  return_value=('--standalone',)) as administrator_probe:
+                    with self.assertRaisesRegex(ValueError, 'not launching without confirming'):
+                        integration.configuration('opencode', 'openai', 'model',
+                                                  'http://127.0.0.1:8080', 'caller', prompt='hello')
+                    execute.assert_called_once_with('opencode', '--help', timeout=15)
+                    administrator_probe.assert_not_called()
+
+    def test_other_clients_do_not_probe_opencode_as_execution_user(self):
+        with patch.object(integration, 'user_command') as execute:
+            command, _ = integration.configuration('claude', 'anthropic', 'model',
+                                                   'http://127.0.0.1:8081', 'caller')
+            self.assertEqual(command[0], 'claude')
+            execute.assert_not_called()
+
     def test_opencode_failed_tool_and_claude_nonmessage_events_are_not_passes(self):
         for code in (0, 1):
             log = json.dumps({"type": "tool_use", "part": {"tool": "bash", "state": {
