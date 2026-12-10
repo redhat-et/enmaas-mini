@@ -1,11 +1,11 @@
-# enMAAS Mini
+# Single Server AI Gateway
 
 [Automated Quay image digest refresh](docs/development/image-refresh.md) describes the daily/manual update PRs and maintainer setup.
 
 [![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-blue)](https://redhat-et.github.io/enmaas-mini/)
 [![Deploy documentation](https://github.com/redhat-et/enmaas-mini/actions/workflows/pages.yml/badge.svg)](https://github.com/redhat-et/enmaas-mini/actions/workflows/pages.yml)
 
-enMAAS Mini is an experimental model-gateway project focused on
+Single Server AI Gateway is an experimental model-gateway project focused on
 [Praxis](https://github.com/praxis-proxy/praxis), PriceTag, and the supporting
 deployment components needed to run them on a small RHEL footprint.
 
@@ -30,15 +30,6 @@ deployment components needed to run them on a small RHEL footprint.
 - [Optional vLLM inference](docs/quickstarts/common/vllm.md)
 - [Bootc image guide](bootc/README.md)
 
-## Documentation
-
-The rendered guides are published with GitHub Pages at
-[redhat-et.github.io/enmaas-mini](https://redhat-et.github.io/enmaas-mini/).
-To build them locally, run:
-
-```console
-scripts/docs/serve build
-```
 
 ## Repository layout
 
