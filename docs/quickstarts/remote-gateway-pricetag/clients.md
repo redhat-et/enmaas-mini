@@ -54,7 +54,13 @@ launcher = directory / "opencode"
 command = ["env", "NODE_EXTRA_CA_CERTS=" + str(directory / "ca.pem"),
            "OPENCODE_CONFIG=" + str(directory / "opencode.json"), "opencode"]
 pattern = r"(^|[[:space:]])--standalone([[:space:]]|,|=|$)"
-probe = ("if opencode --help 2>/dev/null | grep -Eq -- " + shlex.quote(pattern) + "; then\n"
+probe = ("PROBE=$(mktemp) || exit 1\n"
+         "trap 'rm -f \"$PROBE\"' EXIT\n"
+         "if ! opencode --help >\"$PROBE\" 2>&1; then\n"
+         "  echo \"launcher: opencode --help failed; not launching without confirming the server mode\" >&2\n"
+         "  exit 1\n"
+         "fi\n"
+         "if grep -Eq -- " + shlex.quote(pattern) + " \"$PROBE\"; then\n"
          "  set -- \"$@\" --standalone\n"
          "fi\n")
 launcher.write_text("#!/bin/sh\nunset OPENCODE_CONFIG_CONTENT\n" + probe
@@ -79,7 +85,9 @@ On OpenCode 2.x, launch with `--standalone`. Its background service keeps the
 provider configuration it started with, so a second launch with another user's
 key can still be billed to the first user. The generated launcher above adds the
 flag when the installed CLI advertises it, and the bundled harnesses pass it
-automatically; OpenCode 1.x has no such flag.
+automatically; if the probe cannot run or confirm the mode, the launcher stops
+instead of starting a shared session. OpenCode 1.x has no such flag, and a
+successful probe that lists none selects the legacy launch.
 
 </details>
 

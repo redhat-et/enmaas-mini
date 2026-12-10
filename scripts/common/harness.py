@@ -26,25 +26,25 @@ def _probe_environment():
 
 @functools.lru_cache(maxsize=1)
 def _opencode_standalone_support():
-    """Probe once per process; return the flag tuple the installed CLI lists."""
+    """Probe once per process; return the flag tuple the installed CLI lists.
+
+    A failed probe stops the launch: without confirming whether this CLI keeps
+    a shared background service, launching would risk charging a later user's
+    requests to an earlier key. A successful probe that lists no flag selects
+    the legacy launch.
+    """
     try:
         completed = subprocess.run(["opencode", "--help"], capture_output=True, text=True,
                                    timeout=15, env=_probe_environment())
-    except OSError as error:
-        print(f"harness: cannot run opencode --help ({error}); "
-              "launching without --standalone", file=sys.stderr)
-        return ()
-    except subprocess.SubprocessError as error:
-        print(f"harness: cannot probe opencode --help ({error}); "
-              "launching without --standalone", file=sys.stderr)
-        return ()
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f"cannot probe opencode --help ({error}); "
+                         "not launching without confirming the server mode") from error
     help_text = (completed.stdout or "") + (getattr(completed, "stderr", "") or "")
     if completed.returncode != 0:
         detail = (getattr(completed, "stderr", "") or "").strip()[:200]
-        print(f"harness: opencode --help exited {completed.returncode}"
-              f"{': ' + detail if detail else ''}; launching without --standalone",
-              file=sys.stderr)
-        return ()
+        raise ValueError(f"opencode --help exited {completed.returncode}"
+                         f"{': ' + detail if detail else ''}; "
+                         "not launching without confirming the server mode")
     return ("--standalone",) if _STANDALONE_FLAG.search(help_text) else ()
 
 
@@ -55,7 +55,7 @@ def opencode_standalone():
     provider and key it started with, so a later launch with another user's
     key is still billed to the first user. --standalone gives the launch a
     private server; OpenCode 1.x does not have the flag, and a failed probe
-    warns instead of silently reintroducing the shared service.
+    stops the launch instead of silently reintroducing the shared service.
     """
     return list(_opencode_standalone_support())
 

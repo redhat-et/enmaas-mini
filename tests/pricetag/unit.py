@@ -762,10 +762,6 @@ class HarnessTest(unittest.TestCase):
         legacy = SimpleNamespace(returncode=0, stdout='USAGE\n  opencode [flags] [<directory>]\n')
         self.assertEqual(self.standalone(return_value=supported)[0], ['--standalone'])
         self.assertEqual(self.standalone(return_value=legacy)[0], [])
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            self.assertEqual(self.standalone(side_effect=OSError('missing'))[0], [])
-        self.assertIn('cannot run opencode --help', stderr.getvalue())
 
     def test_opencode_standalone_matches_the_whole_flag(self):
         for help_text in ('  --standalone-port  bind a port\n',
@@ -785,13 +781,15 @@ class HarnessTest(unittest.TestCase):
                     self.standalone(return_value=SimpleNamespace(returncode=0, stdout=help_text))[0],
                     ['--standalone'])
 
-    def test_opencode_standalone_warns_when_the_probe_fails(self):
+    def test_opencode_standalone_stops_when_the_probe_fails(self):
         broken = SimpleNamespace(returncode=1, stdout='', stderr='boom\n')
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            self.assertEqual(self.standalone(return_value=broken)[0], [])
-        self.assertIn('launching without --standalone', stderr.getvalue())
-        self.assertIn('boom', stderr.getvalue())
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, 'not launching without confirming'):
+                self.standalone(side_effect=OSError('missing'))
+            with self.assertRaisesRegex(ValueError, 'not launching without confirming'):
+                self.standalone(side_effect=subprocess.SubprocessError('interrupted'))
+            with self.assertRaisesRegex(ValueError, 'exited 1'):
+                self.standalone(return_value=broken)
 
     def test_opencode_probe_scrubs_settings_and_credentials(self):
         supported = SimpleNamespace(returncode=0, stdout='  --standalone   private server\n')
