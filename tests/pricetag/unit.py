@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import sys
 import tempfile
 import subprocess
@@ -801,8 +802,35 @@ class HarnessTest(unittest.TestCase):
         self.assertIn('--standalone', self.preview('opencode')['command'])
         self.assertNotIn('--standalone', self.preview('opencode', standalone=())['command'])
 
+    def test_print_config_survives_missing_opencode_but_launch_still_refuses(self):
+        common_harness._opencode_standalone_support.cache_clear()
+        self.addCleanup(common_harness._opencode_standalone_support.cache_clear)
+        output, errors = io.StringIO(), io.StringIO()
+        argv = ['harness', 'opencode', '--url', 'https://localhost:8443',
+                '--key-file', str(self.token), '--model', self.model['id']]
+        with patch.object(client.urllib.request, 'build_opener') as opener, \
+             patch.object(common_harness.subprocess, 'run', side_effect=FileNotFoundError('missing')), \
+             patch.object(client.os, 'execvpe') as execute, \
+             contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            opener.return_value.open.return_value = io.BytesIO(
+                json.dumps({'data': [self.model]}).encode())
+            with patch.object(sys, 'argv', [*argv, '--print-config']):
+                client.main()
+            selected = json.loads(output.getvalue())
+            self.assertNotIn(self.token.read_text(), output.getvalue())
+            self.assertEqual(selected['command'], ['opencode'])
+            self.assertIn('preview only:', errors.getvalue())
+            self.assertIn('checked again at launch', errors.getvalue())
+            opener.return_value.open.return_value = io.BytesIO(
+                json.dumps({'data': [self.model]}).encode())
+            with patch.object(sys, 'argv', argv), \
+                 self.assertRaisesRegex(ValueError, 'not launching without confirming'):
+                client.main()
+            execute.assert_not_called()
+
     def test_refuses_to_launch_opencode_when_the_probe_fails(self):
-        output = io.StringIO()
+        common_harness._opencode_standalone_support.cache_clear()
+        self.addCleanup(common_harness._opencode_standalone_support.cache_clear)
         with patch.object(sys, 'argv', ['harness', 'opencode', '--url', 'https://localhost:8443',
                 '--key-file', str(self.token), '--model', self.model['id']]), \
              patch.object(client.urllib.request, 'build_opener') as opener, \
@@ -820,38 +848,89 @@ class HarnessTest(unittest.TestCase):
         document = (ROOT / 'docs/quickstarts/remote-gateway-pricetag/clients.md').read_text()
         match = re.search(r"^python3 - \"\$CLIENT_DIR\" <<'PY'\n.*?^PY$", document, re.M | re.S)
         self.assertTrue(match, 'launcher recipe must stay a quoted Python heredoc')
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(prefix='launcher test ') as directory:
+            directory = Path(directory)
             for name in ('models.json', 'opencode.json', 'ca.pem'):
-                (Path(directory) / name).write_text('{}' if name.endswith('json') else '')
-            script = (f"CLIENT_DIR={shlex.quote(directory)}\n" + match.group(0))
-            result = subprocess.run(['sh', '-c', script], capture_output=True, text=True)
+                (directory / name).write_text('{}' if name.endswith('json') else '')
+            bindir = directory / 'bin'
+            bindir.mkdir()
+            binary = bindir / 'opencode'
+            # Invoke the recipe with the same Python even on hosts where only
+            # a virtual environment supplies python3.
+            (bindir / 'python3').symlink_to(sys.executable)
+            scratch = directory / 'tmp'
+            scratch.mkdir()
+            environment = {**os.environ, 'PATH': str(bindir) + ':/usr/bin:/bin',
+                           'TMPDIR': str(scratch)}
+            script = f"CLIENT_DIR={shlex.quote(str(directory))}\n" + match.group(0)
+
+            def generate(env=environment):
+                return subprocess.run(['/bin/sh', '-c', script], env=env,
+                                      capture_output=True, text=True, timeout=5)
+
+            def shim(help_text, status=0):
+                binary.write_text('#!/bin/sh\nif [ "$1" = "--help" ]; then\n'
+                                  + '  printf "%s\\n" ' + shlex.quote(help_text) + '\n'
+                                  + f'  exit {status}\nfi\nprintf "LAUNCHED %s\\n" "$*"\n')
+                binary.chmod(0o700)
+
+            shim('  --standalone            Run with a private server')
+            result = generate()
             self.assertEqual(result.returncode, 0, result.stderr)
-            launcher = Path(directory) / 'opencode'
+            launcher = directory / 'opencode'
             self.assertTrue(launcher.is_file())
+            # A common PATH installation must keep invoking the resolved client.
+            linkdir = directory / 'links'
+            linkdir.mkdir()
+            (linkdir / 'opencode').symlink_to(launcher)
+            runtime = {**environment, 'PATH': str(linkdir) + ':' + environment['PATH']}
 
-            def shim(help_text):
-                path = Path(tempfile.mkdtemp(dir=directory)) / 'opencode'
-                path.write_text('#!/bin/sh\n' + help_text)
-                path.chmod(0o700)
-                return str(path.parent)
+            def run():
+                result = subprocess.run(['/bin/sh', str(launcher)], env=runtime,
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(list(scratch.iterdir()), [])
+                return result
 
-            supported = shim('if [ "$1" = "--help" ]; then\n'
-                             '  printf "FLAGS\\n  --standalone            Run with a private server\\n"\n'
-                             '  exit 0\nfi\nprintf "LAUNCHED $*\\n"\n')
-            legacy = shim('if [ "$1" = "--help" ]; then\n'
-                          '  printf "USAGE\\n  opencode [flags]\\n"\n'
-                          '  exit 0\nfi\nprintf "LAUNCHED $*\\n"\n')
-            def run(binpath=''):
-                return subprocess.run(
-                    ['sh', str(launcher)], capture_output=True, text=True,
-                    env={**os.environ, 'PATH': f"{binpath}:/usr/bin:/bin"})
+            for help_text, supported in (
+                    ('  --standalone            private server', True),
+                    ('  --standalone,   private server', True),
+                    ('  --standalone=1', True),
+                    ('USAGE\n  opencode [flags]', False),
+                    ('    --standalone appears in prose', False),
+                    ('  --print-logs    server logs require --standalone', False),
+                    ('  --standalone-port  a port', False)):
+                with self.subTest(help_text=help_text):
+                    shim(help_text)
+                    launched = run()
+                    self.assertEqual(launched.returncode, 0, launched.stderr)
+                    self.assertIn('LAUNCHED', launched.stdout)
+                    self.assertEqual('--standalone' in launched.stdout, supported)
 
-            self.assertIn('LAUNCHED --standalone', run(supported).stdout)
-            self.assertIn('LAUNCHED', run(legacy).stdout)
-            self.assertNotIn('--standalone', run(legacy).stdout)
+            shim('synthetic probe failure', status=7)
             refused = run()
             self.assertNotEqual(refused.returncode, 0)
-            self.assertIn('not launching without confirming', refused.stdout + refused.stderr)
+            self.assertIn('not launching without confirming', refused.stderr)
+            self.assertIn('synthetic probe failure', refused.stderr)
+
+            original = launcher.read_text()
+            refused = generate(runtime)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn('resolves to this launcher', refused.stderr)
+            self.assertEqual(launcher.read_text(), original)
+
+            binary.unlink()
+            refused = run()
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn('not launching without confirming', refused.stderr)
+            # An empty PATH entry would search cwd, and system OpenCode must
+            # never accidentally satisfy a missing-binary check.
+            if shutil.which('opencode', path='/usr/bin:/bin') is None:
+                refused = generate()
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn('install OpenCode', refused.stderr)
+            else:
+                print('Skipping missing-binary generation check: system OpenCode is installed',
+                      file=sys.stderr)
 
     def test_opencode_probe_scrubs_settings_and_credentials(self):
         supported = SimpleNamespace(returncode=0, stdout='  --standalone   private server\n')

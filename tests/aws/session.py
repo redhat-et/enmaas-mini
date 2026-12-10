@@ -600,12 +600,13 @@ aws_test_ssh() { return 1; }
 
     @staticmethod
     def _parent_commands(block):
-        # Isolated subshells, quoted child scripts, and quoted heredocs may
+        # Isolated subshells, quoted child scripts, and interpreter heredocs may
         # fail fast; their shell options and exits cannot close the parent
         # terminal because another process consumes their content.
         parent = re.sub(r"^\(\n.*?^\)\s*$", "", block, flags=re.M | re.S)
         parent = re.sub(r"\bbash -c '.*?^'\s*$", "bash -c CHILD_SCRIPT", parent, flags=re.M | re.S)
-        parent = re.sub(r"<<-?'(\w+)'\n.*?^\1[ \t]*$", "<<'TAG' CHILD_SCRIPT",
+        parent = re.sub(r"^(?:python3?|bash|sh)\b(?![^\n]*(?:\$\(|`))"
+                        r"[^\n;|&<>]*<<-?'(\w+)'\n.*?^\1[ \t]*$", "CHILD_SCRIPT",
                         parent, flags=re.M | re.S)
         return parent
 
@@ -627,6 +628,11 @@ aws_test_ssh() { return 1; }
         child = self._parent_commands(
             "python3 - \"$CLIENT_DIR\" <<'PY'\nexit 1\nset -e\nPY\nprintf 'ok\\n'\n")
         self.assertNotRegex(child, r"\bexit\s+[0-9]|set -[a-zA-Z]*[eu]")
+        for block in (". /dev/stdin <<'EOF'\nexit 1\nEOF\n",
+                      "source /dev/stdin <<'EOF'\nexit 1\nEOF\n",
+                      'eval "$(cat <<\'EOF\'\nexit 1\nEOF\n)"\n'):
+            with self.subTest(block=block):
+                self.assertRegex(self._parent_commands(block), r"\bexit\s+1")
 
     def test_bad_remote_user_url_keeps_terminal_open_and_clears_credentials(self):
         document = (ROOT / "docs/quickstarts/remote-gateway/users.md").read_text()

@@ -97,7 +97,7 @@ def main():
     local_catalog = write_codex_catalog(a.model, Path.home() / '.cache/pricetag-harness', limits) if name == 'codex' and provider == 'vllm' else None
     if name == 'opencode':
         config = opencode_configuration(catalog, a.model, api, a.url, caller)
-        command = ['opencode', *opencode_standalone()]
+        command = ['opencode', *opencode_standalone(preview=a.print_config)]
         additions = {'OPENCODE_CONFIG_CONTENT': json.dumps(config)}
     else:
         command, additions = configuration(name, provider, a.model, a.url, caller,

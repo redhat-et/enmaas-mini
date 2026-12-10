@@ -48,19 +48,24 @@ jq --arg base "$GATEWAY_URL/v1" --arg key "{file:$KEY_FILE}" \
     // error("Selected model is missing")) + "/" + $model)
 ' "$CLIENT_DIR/models.json" > "$CLIENT_DIR/opencode.json"
 python3 - "$CLIENT_DIR" <<'PY'
-import pathlib, shlex, sys
+import pathlib, shlex, shutil, sys
 directory = pathlib.Path(sys.argv[1]).resolve()
 launcher = directory / "opencode"
+binary = shutil.which("opencode")
+if binary is None:
+    sys.exit("launcher: install OpenCode before generating the launcher")
+binary = pathlib.Path(binary).resolve()
+if binary == launcher.resolve():
+    sys.exit("launcher: opencode on PATH resolves to this launcher; put the real binary first")
 command = ["env", "NODE_EXTRA_CA_CERTS=" + str(directory / "ca.pem"),
-           "OPENCODE_CONFIG=" + str(directory / "opencode.json"), "opencode"]
-pattern = r"(^|[[:space:]])--standalone([[:space:]]|,|=|$)"
-probe = ("PROBE=$(mktemp) || exit 1\n"
-         "trap 'rm -f \"$PROBE\"' EXIT\n"
-         "if ! opencode --help >\"$PROBE\" 2>&1; then\n"
+           "OPENCODE_CONFIG=" + str(directory / "opencode.json"), str(binary)]
+pattern = r"^[[:blank:]]{1,8}--standalone([[:blank:]]{2,}|,|=|$)"
+probe = ("if ! HELP=$(" + shlex.quote(str(binary)) + " --help 2>&1); then\n"
          "  echo \"launcher: opencode --help failed; not launching without confirming the server mode\" >&2\n"
+         "  printf '%s\\n' \"$HELP\" >&2\n"
          "  exit 1\n"
          "fi\n"
-         "if grep -Eq -- " + shlex.quote(pattern) + " \"$PROBE\"; then\n"
+         "if printf '%s\\n' \"$HELP\" | grep -Eq -- " + shlex.quote(pattern) + "; then\n"
          "  set -- \"$@\" --standalone\n"
          "fi\n")
 launcher.write_text("#!/bin/sh\nunset OPENCODE_CONFIG_CONTENT\n" + probe
@@ -78,6 +83,8 @@ Run the printed launcher path from any project directory:
 ```
 
 It loads the saved config and CA without exports. Regenerate after model changes.
+OpenCode must be installed when generating the launcher, which records its
+absolute path. Regenerate if the binary moves.
 To switch users, regenerate with another `KEY_FILE`; after rotation, replace the
 referenced key file and restart OpenCode. Keep keys outside project repositories.
 
@@ -88,6 +95,8 @@ flag when the installed CLI advertises it, and the bundled harnesses pass it
 automatically; if the probe cannot run or confirm the mode, the launcher stops
 instead of starting a shared session. OpenCode 1.x has no such flag, and a
 successful probe that lists none selects the legacy launch.
+The harnesses' `--print-config` preview still works when the probe is unavailable;
+it reports that limitation on stderr and checks the server mode again at launch.
 
 </details>
 

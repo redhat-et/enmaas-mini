@@ -48,7 +48,7 @@ def _opencode_standalone_support():
     return ("--standalone",) if _STANDALONE_FLAG.search(help_text) else ()
 
 
-def opencode_standalone():
+def opencode_standalone(*, preview=False):
     """Keep each OpenCode 2.x launch on its own server and configuration.
 
     OpenCode 2.x attaches to a shared background service that retains the
@@ -56,8 +56,15 @@ def opencode_standalone():
     key is still billed to the first user. --standalone gives the launch a
     private server; OpenCode 1.x does not have the flag, and a failed probe
     stops the launch instead of silently reintroducing the shared service.
+    Previews may continue with a warning when capability detection fails.
     """
-    return list(_opencode_standalone_support())
+    try:
+        return list(_opencode_standalone_support())
+    except ValueError as error:
+        if not preview:
+            raise
+        print(f"preview only: {error}; server mode will be checked again at launch", file=sys.stderr)
+        return []
 
 
 def qwen_limits(model):
@@ -97,7 +104,7 @@ def write_codex_catalog(model, directory, limits=None):
 
 def configuration(name, provider, model, base, caller, *, prompt=None, messages_base=None,
                   catalog_path=None, gateway_discovery=False, route_prefix="", unified=False,
-                  model_limits=None, upstream_model=None):
+                  model_limits=None, upstream_model=None, preview=False):
     if route_prefix and (provider == "vllm" or not re.fullmatch(r"/providers/[a-z][a-z0-9-]{0,31}", route_prefix)):
         raise ValueError("route prefix requires a custom /providers/NAME route and an OpenAI or Anthropic API")
     name = "claude" if name == "claude-code" else name
@@ -141,7 +148,7 @@ def configuration(name, provider, model, base, caller, *, prompt=None, messages_
                 "*": "deny", "read": "allow", "edit": "allow",
                 "bash": {"*": "deny", "python3 *": "allow"}})
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
-        flag = opencode_standalone()
+        flag = opencode_standalone(preview=preview)
         # `run` has its own --standalone flag; keep the flag after the subcommand
         # so the run path does not depend on top-level parsing.
         command = (["opencode", "run", *flag, "--format", "json"] if prompt
@@ -211,7 +218,7 @@ def main():
                    if args.harness == "codex" and args.provider == "vllm" else None)
         command, additions = configuration(args.harness, args.provider, model, base, caller, prompt=args.prompt,
                                            catalog_path=catalog, gateway_discovery=args.gateway_model_discovery,
-                                           route_prefix=args.route_prefix)
+                                           route_prefix=args.route_prefix, preview=args.print_config)
     except ValueError as error:
         parser.error(str(error))
     environment = {key: value for key, value in os.environ.items()

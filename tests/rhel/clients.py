@@ -66,24 +66,22 @@ class ClientsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "caller.jwt"
             token.write_text("private.caller.signature")
-            # CI machines have no OpenCode binary; stub the help probe it runs.
-            stub = Path(directory) / "opencode"
-            stub.write_text('#!/bin/sh\n'
-                            'if [ "$1" = "--help" ]; then\n'
-                            '  printf "FLAGS\\n  --standalone            Run with a private server\\n"\n'
-                            '  exit 0\n'
-                            'fi\n')
-            stub.chmod(0o700)
             result = subprocess.run([sys.executable, str(Path(harness.__file__)), "opencode",
                 "--model", "qwen3.8-27b-int4", "--url", "https://gateway.test:8443",
                 "--token-file", str(token), "--print-config"], capture_output=True, text=True,
                 env={**os.environ, "HOME": directory,
-                     "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}"}, check=True)
+                     "PATH": directory}, check=True)
             self.assertNotIn(token.read_text(), result.stdout + result.stderr)
             selected = json.loads(result.stdout)
             config = json.loads(selected["environment"]["OPENCODE_CONFIG_CONTENT"])
             self.assertEqual(config["provider"]["praxis"]["options"]["apiKey"], "[caller]")
-            self.assertIn("--standalone", selected["command"])
+            self.assertNotIn("--standalone", selected["command"])
+            self.assertIn("preview only:", result.stderr)
+            self.assertIn("checked again at launch", result.stderr)
+            launch = subprocess.run([sys.executable, str(Path(harness.__file__)), "opencode"],
+                capture_output=True, text=True, env={**os.environ, "PATH": directory})
+            self.assertEqual(launch.returncode, 2)
+            self.assertIn("not launching without confirming", launch.stderr)
 
     def test_qwen_menu_configuration_uses_exact_served_id_and_limits(self):
         for model, context in (("qwen3-8b", 16384), ("qwen3.8-27b-int4", 32768)):
