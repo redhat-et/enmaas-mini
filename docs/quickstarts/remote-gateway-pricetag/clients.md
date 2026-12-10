@@ -47,7 +47,7 @@ jq --arg base "$GATEWAY_URL/v1" --arg key "{file:$KEY_FILE}" \
   .model = ((first(["praxis-openai", "praxis-anthropic"][] as $id | select(.provider[$id].models[$model]) | $id)
     // error("Selected model is missing")) + "/" + $model)
 ' "$CLIENT_DIR/models.json" > "$CLIENT_DIR/opencode.json"
-python3 -c '
+python3 - "$CLIENT_DIR" <<'PY'
 import pathlib, shlex, sys
 directory = pathlib.Path(sys.argv[1]).resolve()
 launcher = directory / "opencode"
@@ -68,7 +68,7 @@ launcher.write_text("#!/bin/sh\nunset OPENCODE_CONFIG_CONTENT\n" + probe
 launcher.chmod(0o700)
 print("\nRun this from any project directory, without exporting variables:\n")
 print(shlex.quote(str(launcher)))
-' "$CLIENT_DIR"
+PY
 ```
 
 Run the printed launcher path from any project directory:

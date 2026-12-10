@@ -598,6 +598,17 @@ aws_test_ssh() { return 1; }
 """
                     self.run_shell(shell, "set -eu\n" + mocks + block + "\nprintf 'SHELL_ALIVE\\n'\n")
 
+    @staticmethod
+    def _parent_commands(block):
+        # Isolated subshells, quoted child scripts, and quoted heredocs may
+        # fail fast; their shell options and exits cannot close the parent
+        # terminal because another process consumes their content.
+        parent = re.sub(r"^\(\n.*?^\)\s*$", "", block, flags=re.M | re.S)
+        parent = re.sub(r"\bbash -c '.*?^'\s*$", "bash -c CHILD_SCRIPT", parent, flags=re.M | re.S)
+        parent = re.sub(r"<<-?'(\w+)'\n.*?^\1[ \t]*$", "<<'TAG' CHILD_SCRIPT",
+                        parent, flags=re.M | re.S)
+        return parent
+
     def test_other_guides_have_no_explicit_parent_shell_exit(self):
         for path in (ROOT / "docs").rglob("*.md"):
             # docs/superpowers holds internal development artifacts (design specs,
@@ -607,11 +618,15 @@ aws_test_ssh() { return 1; }
                 continue
             blocks = re.findall(r"^```(?:console|sh|bash)\n(.*?)^```", path.read_text(), re.M | re.S)
             for block in blocks:
-                # Isolated subshells and quoted child Bash scripts may fail fast;
-                # their shell options and exits cannot close the parent terminal.
-                parent = re.sub(r"^\(\n.*?^\)\s*$", "", block, flags=re.M | re.S)
-                parent = re.sub(r"\bbash -c '.*?^'\s*$", "bash -c CHILD_SCRIPT", parent, flags=re.M | re.S)
-                self.assertNotRegex(parent, r"\bexit\s+[0-9]|\$\{[^}]*:\?|set -[a-zA-Z]*[eu]", str(path))
+                self.assertNotRegex(self._parent_commands(block),
+                                    r"\bexit\s+[0-9]|\$\{[^}]*:\?|set -[a-zA-Z]*[eu]", str(path))
+
+    def test_parent_shell_exit_check_distinguishes_child_scripts(self):
+        self.assertRegex(self._parent_commands("printf 'starting\\n'\nexit 1\n"), r"\bexit\s+1")
+        self.assertRegex(self._parent_commands("set -e\nprintf 'x\\n'\n"), r"set -e")
+        child = self._parent_commands(
+            "python3 - \"$CLIENT_DIR\" <<'PY'\nexit 1\nset -e\nPY\nprintf 'ok\\n'\n")
+        self.assertNotRegex(child, r"\bexit\s+[0-9]|set -[a-zA-Z]*[eu]")
 
     def test_bad_remote_user_url_keeps_terminal_open_and_clears_credentials(self):
         document = (ROOT / "docs/quickstarts/remote-gateway/users.md").read_text()

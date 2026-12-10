@@ -8,6 +8,8 @@ import io
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import sys
 import tempfile
 import subprocess
@@ -732,13 +734,17 @@ class HarnessTest(unittest.TestCase):
             'provider': 'vllm', 'upstream_model': 'qwen3.8-27b-int4',
             'context': 32768, 'output': 8192, 'apis': ['openai', 'anthropic']}}
 
-    def preview(self, name, *extra, catalog_rows=None):
+    def preview(self, name, *extra, catalog_rows=None, standalone=('--standalone',)):
+        # Ordinary configuration tests stub the probe so they pass on machines
+        # without an OpenCode binary; dedicated probe tests cover the real path.
         output = io.StringIO()
         catalog = io.BytesIO(json.dumps({'data': catalog_rows or [self.model]}).encode())
         with patch.object(sys, 'argv', ['harness', name, '--url', 'https://localhost:8443',
                 '--key-file', str(self.token), '--model', self.model['id'], '--print-config', *extra]), \
              patch.object(client.urllib.request, 'build_opener') as opener, \
              patch.object(client.Path, 'home', return_value=Path(self.directory.name)), \
+             patch.object(common_harness, '_opencode_standalone_support',
+                          return_value=tuple(standalone)), \
              contextlib.redirect_stdout(output):
             opener.return_value.open.return_value = catalog
             client.main()
@@ -790,6 +796,62 @@ class HarnessTest(unittest.TestCase):
                 self.standalone(side_effect=subprocess.SubprocessError('interrupted'))
             with self.assertRaisesRegex(ValueError, 'exited 1'):
                 self.standalone(return_value=broken)
+
+    def test_print_config_command_reflects_the_probed_flag(self):
+        self.assertIn('--standalone', self.preview('opencode')['command'])
+        self.assertNotIn('--standalone', self.preview('opencode', standalone=())['command'])
+
+    def test_refuses_to_launch_opencode_when_the_probe_fails(self):
+        output = io.StringIO()
+        with patch.object(sys, 'argv', ['harness', 'opencode', '--url', 'https://localhost:8443',
+                '--key-file', str(self.token), '--model', self.model['id']]), \
+             patch.object(client.urllib.request, 'build_opener') as opener, \
+             patch.object(client.Path, 'home', return_value=Path(self.directory.name)), \
+             patch.object(common_harness.subprocess, 'run', side_effect=OSError('missing')), \
+             patch.object(client.os, 'execvpe') as execute, \
+             contextlib.redirect_stderr(io.StringIO()):
+            opener.return_value.open.return_value = io.BytesIO(
+                json.dumps({'data': [self.model]}).encode())
+            with self.assertRaisesRegex(ValueError, 'not launching without confirming'):
+                client.main()
+        execute.assert_not_called()
+
+    def test_quickstart_launcher_recipe_executes_end_to_end(self):
+        document = (ROOT / 'docs/quickstarts/remote-gateway-pricetag/clients.md').read_text()
+        match = re.search(r"^python3 - \"\$CLIENT_DIR\" <<'PY'\n.*?^PY$", document, re.M | re.S)
+        self.assertTrue(match, 'launcher recipe must stay a quoted Python heredoc')
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ('models.json', 'opencode.json', 'ca.pem'):
+                (Path(directory) / name).write_text('{}' if name.endswith('json') else '')
+            script = (f"CLIENT_DIR={shlex.quote(directory)}\n" + match.group(0))
+            result = subprocess.run(['sh', '-c', script], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            launcher = Path(directory) / 'opencode'
+            self.assertTrue(launcher.is_file())
+
+            def shim(help_text):
+                path = Path(tempfile.mkdtemp(dir=directory)) / 'opencode'
+                path.write_text('#!/bin/sh\n' + help_text)
+                path.chmod(0o700)
+                return str(path.parent)
+
+            supported = shim('if [ "$1" = "--help" ]; then\n'
+                             '  printf "FLAGS\\n  --standalone            Run with a private server\\n"\n'
+                             '  exit 0\nfi\nprintf "LAUNCHED $*\\n"\n')
+            legacy = shim('if [ "$1" = "--help" ]; then\n'
+                          '  printf "USAGE\\n  opencode [flags]\\n"\n'
+                          '  exit 0\nfi\nprintf "LAUNCHED $*\\n"\n')
+            def run(binpath=''):
+                return subprocess.run(
+                    ['sh', str(launcher)], capture_output=True, text=True,
+                    env={**os.environ, 'PATH': f"{binpath}:/usr/bin:/bin"})
+
+            self.assertIn('LAUNCHED --standalone', run(supported).stdout)
+            self.assertIn('LAUNCHED', run(legacy).stdout)
+            self.assertNotIn('--standalone', run(legacy).stdout)
+            refused = run()
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn('not launching without confirming', refused.stdout + refused.stderr)
 
     def test_opencode_probe_scrubs_settings_and_credentials(self):
         supported = SimpleNamespace(returncode=0, stdout='  --standalone   private server\n')
