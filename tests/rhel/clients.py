@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Manual and automated harnesses must select identical provider/API paths."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
 import sys
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -57,10 +60,17 @@ class ClientsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             token = Path(directory) / "caller.jwt"
             token.write_text("private.caller.signature")
+            bin_dir = Path(directory) / "bin"
+            bin_dir.mkdir()
+            stub = bin_dir / "opencode"
+            stub.write_text("#!/bin/sh\necho 'Usage: opencode'\n")
+            stub.chmod(0o755)
+            env = {**os.environ, "HOME": directory,
+                   "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
             result = subprocess.run([sys.executable, str(Path(harness.__file__)), "opencode",
                 "--model", "qwen3.8-27b-int4", "--url", "https://gateway.test:8443",
                 "--token-file", str(token), "--print-config"], capture_output=True, text=True,
-                env={**os.environ, "HOME": directory}, check=True)
+                env=env, check=True)
             self.assertNotIn(token.read_text(), result.stdout + result.stderr)
             selected = json.loads(result.stdout)
             config = json.loads(selected["environment"]["OPENCODE_CONFIG_CONTENT"])
@@ -198,6 +208,100 @@ class ClientsTest(unittest.TestCase):
         for name, provider in (("codex", "anthropic"), ("claude", "openai")):
             with self.assertRaises(ValueError):
                 configuration(name, provider, "fixture", "http://127.0.0.1:8080", "placeholder")
+
+    def test_opencode_supports_standalone_checks_help_with_bounded_timeout(self):
+        with patch.object(harness.subprocess, "run", return_value=SimpleNamespace(
+                returncode=0,
+                stdout="Usage: opencode\n  --standalone   Run with a private server instead of the background service\n",
+                stderr="")) as run:
+            self.assertIs(harness.opencode_supports_standalone(), True)
+        self.assertEqual(run.call_args.args[0], ["opencode", "--help"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 5)
+
+        for stdout, stderr in (
+                ("  \x1b[1;36m--standalone\x1b[0m   Private server\n", ""),
+                ("", "  --standalone   Private server\n")):
+            with patch.object(harness.subprocess, "run", return_value=SimpleNamespace(
+                    returncode=0, stdout=stdout, stderr=stderr)):
+                self.assertIs(harness.opencode_supports_standalone(), True)
+
+        for result in (
+                SimpleNamespace(returncode=0, stdout="Usage: opencode\n  --thinking   Show thinking\n", stderr=""),
+                SimpleNamespace(returncode=0, stdout="  --standalone-mode   Unrelated flag\n", stderr=""),
+                SimpleNamespace(returncode=0, stdout=None, stderr=None)):
+            with patch.object(harness.subprocess, "run", return_value=result):
+                self.assertIs(harness.opencode_supports_standalone(), False)
+
+        for probe in (
+                {"return_value": SimpleNamespace(returncode=1, stdout="--standalone", stderr="")},
+                {"side_effect": FileNotFoundError("opencode")},
+                {"side_effect": PermissionError("denied")},
+                {"side_effect": subprocess.TimeoutExpired(["opencode", "--help"], 5)},
+                {"side_effect": subprocess.SubprocessError("probe failed")},
+                {"side_effect": OSError("exec failed")}):
+            with patch.object(harness.subprocess, "run", **probe):
+                self.assertIsNone(harness.opencode_supports_standalone())
+
+    def test_opencode_standalone_applies_to_interactive_and_noninteractive_configurations(self):
+        command, _ = configuration("opencode", "vllm", "qwen3-8b", "http://127.0.0.1:8080", "caller",
+                                   opencode_standalone=False)
+        self.assertEqual(command, ["opencode"])
+        command, _ = configuration("opencode", "vllm", "qwen3-8b", "http://127.0.0.1:8080", "caller",
+                                   opencode_standalone=True)
+        self.assertEqual(command, ["opencode", "--standalone"])
+        command, _ = configuration("opencode", "vllm", "qwen3-8b", "http://127.0.0.1:8080", "caller",
+                                   prompt="task", opencode_standalone=False)
+        self.assertEqual(command, ["opencode", "run", "--format", "json", "--thinking", "task"])
+        command, _ = configuration("opencode", "vllm", "qwen3-8b", "http://127.0.0.1:8080", "caller",
+                                   prompt="task", opencode_standalone=True)
+        self.assertEqual(command, ["opencode", "run", "--standalone", "--format", "json", "--thinking", "task"])
+        with self.assertRaisesRegex(ValueError, "opencode --help"):
+            configuration("opencode", "vllm", "qwen3-8b", "http://127.0.0.1:8080", "caller",
+                          opencode_standalone=None)
+
+    def test_main_adds_standalone_for_opencode_when_supported_without_affecting_other_harnesses(self):
+        supported = SimpleNamespace(returncode=0, stdout="  --standalone   Private server\n", stderr="")
+        legacy = SimpleNamespace(returncode=0, stdout="Usage: opencode 1.18.32\n", stderr="")
+        for extra_args, probe, expected in (
+                ([], {"return_value": supported}, ["opencode", "--standalone"]),
+                (["--prompt", "task"], {"return_value": supported},
+                 ["opencode", "run", "--standalone", "--format", "json", "--thinking", "task"]),
+                ([], {"return_value": legacy}, ["opencode"]),
+                (["--prompt", "task"], {"return_value": legacy},
+                 ["opencode", "run", "--format", "json", "--thinking", "task"])):
+            with patch.object(sys, "argv", ["praxis-harness", "opencode", "--model", "qwen3-8b", *extra_args]), \
+                 patch.object(harness.subprocess, "run", **probe), \
+                 patch.object(os, "execvpe") as execute:
+                harness.main()
+            self.assertEqual(execute.call_args.args[1], expected)
+
+        for extra_args in ([], ["--prompt", "task"]):
+            for probe in (
+                    {"return_value": SimpleNamespace(returncode=1, stdout="--standalone", stderr="")},
+                    {"side_effect": FileNotFoundError("opencode")},
+                    {"side_effect": PermissionError("denied")},
+                    {"side_effect": subprocess.TimeoutExpired(["opencode", "--help"], 5)},
+                    {"side_effect": subprocess.SubprocessError("probe failed")}):
+                stderr = io.StringIO()
+                with patch.object(sys, "argv", ["praxis-harness", "opencode", "--model", "qwen3-8b", *extra_args]), \
+                     patch.object(harness.subprocess, "run", **probe), \
+                     patch.object(os, "execvpe") as execute, \
+                     contextlib.redirect_stderr(stderr), \
+                     self.assertRaises(SystemExit) as exited:
+                    harness.main()
+                execute.assert_not_called()
+                self.assertNotEqual(exited.exception.code, 0)
+                self.assertIn("opencode --help", stderr.getvalue())
+
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("codex", "claude-code"):
+                with patch.object(sys, "argv", ["praxis-harness", name, "--model", "qwen3-8b"]), \
+                     patch.object(harness.Path, "home", return_value=Path(directory)), \
+                     patch.object(harness.subprocess, "run") as probe, \
+                     patch.object(os, "execvpe") as execute:
+                    harness.main()
+                probe.assert_not_called()
+                self.assertNotIn("--standalone", execute.call_args.args[1])
 
 
 if __name__ == "__main__":

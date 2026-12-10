@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 from urllib.parse import urlsplit
 
@@ -45,9 +46,27 @@ def write_codex_catalog(model, directory, limits=None):
     return path.resolve()
 
 
+def opencode_supports_standalone():
+    """Return True/False when opencode --help succeeds, or None when the probe fails."""
+    try:
+        result = subprocess.run(
+            ["opencode", "--help"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    output = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", (result.stdout or "") + (result.stderr or ""))
+    return bool(re.search(r"(?:^|\s)--standalone(?:\s|,|=|$)", output))
+
+
 def configuration(name, provider, model, base, caller, *, prompt=None, messages_base=None,
                   catalog_path=None, gateway_discovery=False, route_prefix="", unified=False,
-                  model_limits=None, upstream_model=None):
+                  model_limits=None, upstream_model=None, opencode_standalone=False):
     if route_prefix and (provider == "vllm" or not re.fullmatch(r"/providers/[a-z][a-z0-9-]{0,31}", route_prefix)):
         raise ValueError("route prefix requires a custom /providers/NAME route and an OpenAI or Anthropic API")
     name = "claude" if name == "claude-code" else name
@@ -91,7 +110,13 @@ def configuration(name, provider, model, base, caller, *, prompt=None, messages_
                 "*": "deny", "read": "allow", "edit": "allow",
                 "bash": {"*": "deny", "python3 *": "allow"}})
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
-        command = ["opencode", *(["run", "--format", "json"] if prompt else [])]
+        if opencode_standalone is None:
+            raise ValueError("unable to probe OpenCode CLI capabilities (`opencode --help` failed)")
+        standalone = ["--standalone"] if opencode_standalone else []
+        if prompt:
+            command = ["opencode", "run", *standalone, "--format", "json"]
+        else:
+            command = ["opencode", *standalone]
         if prompt and provider == "vllm":
             command += ["--thinking"]
     else:
@@ -155,9 +180,14 @@ def main():
     try:
         catalog = (write_codex_catalog(model, Path.home() / ".cache/praxis-harness")
                    if args.harness == "codex" and args.provider == "vllm" else None)
+        opencode_standalone = False
+        if args.harness == "opencode":
+            opencode_standalone = opencode_supports_standalone()
+            if opencode_standalone is None:
+                parser.error("unable to probe OpenCode CLI capabilities (`opencode --help` failed)")
         command, additions = configuration(args.harness, args.provider, model, base, caller, prompt=args.prompt,
                                            catalog_path=catalog, gateway_discovery=args.gateway_model_discovery,
-                                           route_prefix=args.route_prefix)
+                                           route_prefix=args.route_prefix, opencode_standalone=opencode_standalone)
     except ValueError as error:
         parser.error(str(error))
     environment = {key: value for key, value in os.environ.items()
