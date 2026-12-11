@@ -26,7 +26,7 @@ Pull the same digest-pinned images as the installer:
 ```console
 PRAXIS_REF=quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc
 MAAS_REF=quay.io/redhat-et/enmaas-api@sha256:cadfb155250de3db167888f82eb532122aa7b4e0ad55f9c22a849b61eb295878
-METERING_REF=quay.io/redhat-et/pricetag-metering@sha256:2b158902213be0350049643d228fe7ca22ad54a9fe85b4aa306b48f642d0dce0
+METERING_REF=quay.io/redhat-et/pricetag-metering@sha256:e3984676f7596a75d25dad4b1c1514d9836ae9017920007e0b9fdea01765457e
 (
   for image in "$PRAXIS_REF" "$MAAS_REF" "$METERING_REF"; do
     sudo podman pull "$image" || exit 1
